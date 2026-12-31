@@ -92,7 +92,7 @@ function profile(x) {
   const a = PROF[i], b = PROF[i + 1], t = clamp((x - a[0]) / (b[0] - a[0]), 0, 1);
   return [lerp(a[1], b[1], t), lerp(a[2], b[2], t), lerp(a[3], b[3], t)];
 }
-function build(step, ring) {
+function build(step, ring, f = 1) {   // f > 1 = gröbere Flossen
   const pts = [], add = (x, y, z, ch, kind, v, n) => pts.push({ x, y, z, ch, kind, v, n });
   // Körper
   for (let x = -.52; x <= .88; x += step) {
@@ -125,14 +125,14 @@ function build(step, ring) {
     for (let x = .76; x <= .87; x += .012) add(x, -.035, side * (profile(x)[2] + .008), "-", "mouth", 0, [0, 0, side]);
   }
   // Schwanzflosse (gegabelt)
-  for (let t = 0; t <= 1; t += .03) for (let s = -1; s <= 1; s += .03) {
+  for (let t = 0; t <= 1; t += .03 * f) for (let s = -1; s <= 1; s += .03 * f) {
     const len = .5 * (.55 + .45 * Math.abs(s));
     const x = -.5 - t * len, y = s * (.07 + t * .36);
     const ch = t > .86 ? ":" : s > .2 ? "\\" : s < -.2 ? "/" : "=";
     add(x, y, 0, ch, "fin", t, null);
   }
   // Rücken- und Afterflosse
-  for (let t = 0; t <= 1; t += .025) for (let h = 0; h <= 1; h += .07) {
+  for (let t = 0; t <= 1; t += .025 * f) for (let h = 0; h <= 1; h += .07 * f) {
     let x = lerp(-.14, .3, t), top = profile(x)[0];
     let hh = .24 * Math.sin(Math.PI * clamp(t * .85 + .08, 0, 1));
     add(x - h * .14, top + h * hh, 0, h > .8 ? "^" : "/", "fin", h, null);
@@ -140,7 +140,7 @@ function build(step, ring) {
       add(x - h * .11, -bot - h * .13 * Math.sin(Math.PI * clamp(t / .6, .1, .9)), 0, "\\", "fin", h, null); }
   }
   // Brustflossen
-  for (const side of [1, -1]) for (let t = 0; t <= 1; t += .05) for (let s = -1; s <= 1; s += .1) {
+  for (const side of [1, -1]) for (let t = 0; t <= 1; t += .05 * f) for (let s = -1; s <= 1; s += .1 * f) {
     add(.34 - t * .24, -.08 - t * .08 + s * t * .09, side * (profile(.3)[2] + .02 + t * .09), t > .8 ? "'" : "~", "pec", t, null);
   }
   return pts;
@@ -172,7 +172,7 @@ const DEFAULTS = {
   plantScheme: "neon", plantCustom: ["#3f9b3a", "#c9d94a", "#ff6f61"], plantCount: 2,
   gravelScheme: "neon", gravelCustom: ["#8a6f4d", "#d8c8a0", "#444c58"], gravelCount: 2,
   fishes: null, bg: "tiefsee", bgColor: "#10243a", weich: true, kies: true, pflanzen: true, glow: "weich", glitzer: false, blasen: true, fps: 30 };
-const MAX_FISH = 3;
+const STORE_LIMIT = 60;   // nur Schutz gegen kaputte Importe, kein Spiellimit
 const FISH = { id: 1, on: true, size: 1, mood: "ruhig", scheme: "neon", custom: ["#ff8a00", "#ffffff", "#2a6bff"], count: 2, pattern: "verlauf", seed: 7 };
 function cleanFish(src, i) {
   const out = clone(FISH), color = c => /^#[0-9a-f]{6}$/i.test(c);
@@ -192,7 +192,7 @@ function cleanCfg(src) {
     plantScheme: [...Object.keys(PLANT_COLORS), "eigene"], gravelScheme: [...Object.keys(GRAVEL_COLORS), "eigene"],
     plantCount: [1, 2, 3], gravelCount: [1, 2, 3] };
   // ältere Stände hatten die Fischwerte direkt in den Einstellungen
-  out.fishes = (Array.isArray(src?.fishes) && src.fishes.length ? src.fishes.slice(0, MAX_FISH) : [src]).map(cleanFish);
+  out.fishes = (Array.isArray(src?.fishes) && src.fishes.length ? src.fishes.slice(0, STORE_LIMIT) : [src]).map(cleanFish);
   for (const k in out) {
     const v = src?.[k];
     if (v === undefined || k === "fishes") continue;
@@ -211,16 +211,18 @@ function store() { try { localStorage.setItem("cybergotchi-cfg", JSON.stringify(
 let actors = [], me, fish, baseL;
 function use(a) { me = a; fish = a.s; L = baseL * a.def.size; }
 function each(fn) { for (const a of actors) { use(a); fn(a); } L = baseL; }
-const maxFish = () => {   // Handys bekommen zwei, größere Bildschirme drei
+const maxFish = () => {   // allein die Bildschirmgröße entscheidet (Handy: 2)
   const short = matchMedia("(pointer:coarse)").matches ? Math.min(screen.width, screen.height) : Math.min(W, H);
-  return short < 600 ? 2 : MAX_FISH;
+  return short < 600 ? 2 : Math.max(3, Math.floor(W * H / (baseL * baseL * .8)));   // Fläche je Fisch
 };
+const roomLeft = () => cfg.fishes.filter(f => f.on).length < maxFish() && cfg.fishes.length < STORE_LIMIT;
 function syncActors() {
   if (!MODEL_HI) return;   // resize kann vor dem Start feuern
   const old = actors;
-  actors = cfg.fishes.filter(f => f.on).slice(0, maxFish()).map(def => {
+  const shown = cfg.fishes.filter(f => f.on).slice(0, maxFish());
+  actors = shown.map(def => {
     const a = old.find(o => o.def.id === def.id) || { cells: new Map(), prev: new Map(), s: null };
-    a.def = def; a.model = def.size < .75 ? MODEL_LO : MODEL_HI;
+    a.def = def; a.model = def.size < .75 || shown.length > 3 ? MODEL_LO : MODEL_HI;   // viele Fische: gröber rechnen
     return a;
   });
   recolor();
@@ -914,15 +916,16 @@ function fishCard(f, i) {
     (cfg.fishes.length > 1 ? `<div class="row" style="margin-top:16px"><button type="button" data-act="remove" data-i="${i}">✕ diesen fisch entfernen</button></div>` : "") +
     `</section>`;
 }
-const cardCount = () => cfg.fishes.length + (cfg.fishes.length < MAX_FISH ? 1 : 0);
-const cardTitle = () => card < cfg.fishes.length ? `fisch ${card + 1} · goldfisch` : "neuer fisch";
+const cardCount = () => cfg.fishes.length + 1;
+const cardTitle = () => card < cfg.fishes.length ? `fisch ${card + 1} · goldfisch` : roomLeft() ? "neuer fisch" : "becken voll";
 function renderFish() {
   const scroll = menu.scrollTop;
   card = clamp(card, 0, cardCount() - 1);
-  menu.innerHTML = `<header><b>// fische ${cfg.fishes.length}/${MAX_FISH}</b>${esc}</header>` +
+  menu.innerHTML = `<header><b>// fische ${actors.length} · platz für ${maxFish()}</b>${esc}</header>` +
     `<div class="nav"><button type="button" data-nav="-1" aria-label="Vorheriger">‹</button><span data-title>${cardTitle()}</span><button type="button" data-nav="1" aria-label="Nächster">›</button></div>` +
     `<div class="cards">${cfg.fishes.map(fishCard).join("")}` +
-    (cfg.fishes.length < MAX_FISH ? `<section class="card"><h2>&nbsp;</h2><button type="button" class="plus" data-act="add">+ neuer fisch</button></section>` : "") + `</div>`;
+    `<section class="card"><h2>&nbsp;</h2>` + (roomLeft() ? `<button type="button" class="plus" data-act="add">+ neuer fisch</button>`
+      : `<p role="status">mehr passt auf diesen bildschirm nicht. schalte einen fisch aus oder entferne einen.</p>`) + `</section></div>`;
   const track = menu.querySelector(".cards");
   track.scrollLeft = track.children[card].offsetLeft - track.children[0].offsetLeft;
   menu.scrollTop = scroll;
@@ -934,7 +937,7 @@ menu.addEventListener("scroll", e => {      // Wischen: aktuelle Karte merken
 }, true);
 function addFish() {
   const n = cfg.fishes.length;
-  cfg.fishes.push({ ...clone(FISH), id: Math.max(...cfg.fishes.map(f => f.id)) + 1, size: .7, scheme: ["rot-weiß", "grün", "neon"][n - 1] || "neon", seed: Math.floor(rnd(1, 999)) });
+  cfg.fishes.push({ ...clone(FISH), id: Math.max(...cfg.fishes.map(f => f.id)) + 1, size: .7, scheme: ["rot-weiß", "grün", "neon", "weiß", "rot"][(n - 1) % 5], seed: Math.floor(rnd(1, 999)) });
   card = n;
 }
 const group = (title, key, options, extra = "") => `<h2>${title}</h2><div class="row">` +
@@ -1052,7 +1055,7 @@ addEventListener("resize", resize);
 document.addEventListener("visibilitychange", () => { if (document.hidden) save(); });
 (async () => {
   try { await document.fonts.load("20px CG"); } catch {}
-  MODEL_HI = build(.022, 60); MODEL_LO = build(.032, 42);
+  MODEL_HI = build(.022, 60); MODEL_LO = build(.033, 40, 1.55);
   resize();
   requestAnimationFrame(frame);
   keepAwake();
