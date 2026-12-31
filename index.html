@@ -34,6 +34,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none;cursor:pointer}
 #build button[aria-pressed=true]{border-color:currentColor;background:#ffffff1f}
 #build button:disabled{opacity:.35}
 #build small{flex-basis:100%;text-align:center;opacity:.7}
+#menu textarea{width:100%;box-sizing:border-box;height:84px;margin-top:8px;font:11px CG,monospace;color:inherit;background:#000;border:1px solid #ffffff33}
+#menu p{margin:6px 0 0;opacity:.8}
 </style>
 </head>
 <body>
@@ -159,12 +161,29 @@ const GRAVEL_COLORS = {
   rot: ["#8c2a24", "#b53a30"], "weiß": ["#aab4c4", "#dfe6f2"], "grün": ["#1c7a36", "#27a84b"],
 };
 const DEFAULTS = {
+  wach: false,
   plantScheme: "neon", plantCustom: ["#3f9b3a", "#c9d94a", "#ff6f61"], plantCount: 2,
   gravelScheme: "neon", gravelCustom: ["#8a6f4d", "#d8c8a0", "#444c58"], gravelCount: 2, mood: "ruhig", scheme: "neon", custom: ["#ff8a00", "#ffffff", "#2a6bff"], count: 2, pattern: "verlauf",
   seed: 7, bg: "tiefsee", bgColor: "#10243a", weich: true, kies: true, pflanzen: true, glow: "weich", glitzer: false, blasen: true, fps: 30 };
 let cfg = { ...DEFAULTS };
-try { cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("cybergotchi-cfg")) }; } catch {}
-if (!MOODS[cfg.mood]) cfg.mood = "ruhig";
+function cleanCfg(src) {
+  const out = clone(DEFAULTS), color = c => /^#[0-9a-f]{6}$/i.test(c);
+  const oneOf = { mood: Object.keys(MOODS), scheme: [...Object.keys(SCHEMES), "eigene"], pattern: ["verlauf", "flecken", "einfarbig"],
+    bg: [...Object.keys(BGS), "eigene"], glow: ["aus", "weich", "stark"], fps: [20, 30, 60],
+    plantScheme: [...Object.keys(PLANT_COLORS), "eigene"], gravelScheme: [...Object.keys(GRAVEL_COLORS), "eigene"],
+    count: [1, 2, 3], plantCount: [1, 2, 3], gravelCount: [1, 2, 3] };
+  for (const k in out) {
+    const v = src?.[k];
+    if (v === undefined) continue;
+    if (oneOf[k]) { if (oneOf[k].includes(v)) out[k] = v; }
+    else if (Array.isArray(out[k])) out[k] = out[k].map((d, i) => color(v?.[i]) ? v[i] : d);
+    else if (k === "bgColor") { if (color(v)) out[k] = v; }
+    else if (typeof v === typeof out[k] && (typeof v !== "number" || Number.isFinite(v))) out[k] = v;
+  }
+  return out;
+}
+const clone = o => JSON.parse(JSON.stringify(o));
+try { cfg = cleanCfg(JSON.parse(localStorage.getItem("cybergotchi-cfg"))); } catch {}
 function store() { try { localStorage.setItem("cybergotchi-cfg", JSON.stringify(cfg)); } catch {} }
 const fish = { x: 0, y: 0, vx: 0, vy: 0, speed: 0, yaw: 0, yawGoal: 0, pitch: 0, phase: 0, amp: .5,
   state: "cruise", t: 0, tx: 0, ty: 0, gulp: 0, depth: 1, depthGoal: 1 };
@@ -255,11 +274,20 @@ const STANDARD = {
     { x: .02, h: .17, type: "gras", front: true }, { x: .98, h: .13, type: "blatt", front: true },
   ],
 };
-const clone = o => JSON.parse(JSON.stringify(o));
+function cleanLayouts(src) {
+  const out = {}, num = (v, a, b) => clamp(Number.isFinite(v) ? v : a, a, b);
+  for (const k of ["hoch", "quer"]) {
+    const l = src?.[k];
+    if (l?.gravel?.length !== COLS || !Array.isArray(l.plants)) continue;
+    out[k] = { gravel: l.gravel.map(v => num(v, 8, 1200)),
+      plants: l.plants.filter(p => ["tang", "gras", "blatt"].includes(p?.type)).slice(0, 24)
+        .map(p => ({ x: num(p.x, 0, 1), h: num(p.h, .06, .7), type: p.type, front: !!p.front })) };
+  }
+  return out;
+}
 let layouts = {};
 try {
-  const s = JSON.parse(localStorage.getItem("cybergotchi-becken")) || {};
-  for (const k of ["hoch", "quer"]) if (s[k]?.gravel?.length === COLS && Array.isArray(s[k].plants)) layouts[k] = s[k];
+  layouts = cleanLayouts(JSON.parse(localStorage.getItem("cybergotchi-becken")));
 } catch {}
 const orient = () => W > H ? "quer" : "hoch";
 const layout = () => layouts[orient()] || layouts[orient() === "hoch" ? "quer" : "hoch"] || STANDARD;
@@ -592,6 +620,66 @@ function draw(time) {
   ctx.drawImage(layer, 0, 0);
 }
 
+/* ---------- Sicherung ---------- */
+let backup = { paste: false, text: "", msg: "", undo: null };
+const exportData = () => JSON.stringify({ app: "cyber-gotchi", v: 1, cfg, layouts });
+function applyData(d) {
+  cfg = cleanCfg(d.cfg); layouts = cleanLayouts(d.layouts);
+  store(); saveLayouts(); recolor(); setState("cruise"); keepAwake();
+}
+function importData(text) {
+  try {
+    const d = JSON.parse(text);
+    if (d?.app !== "cyber-gotchi" || !d.cfg) throw 0;
+    backup = { paste: false, text: "", msg: "importiert ✓", undo: exportData() };
+    applyData(d);
+  } catch { backup.msg = "das ist keine cyber-gotchi-sicherung"; backup.text = text; }
+  renderMenu();
+}
+async function backupAction(act) {
+  if (act === "save") {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([exportData()], { type: "application/json" }));
+    a.download = `cyber-gotchi-${new Date().toLocaleDateString("sv")}.json`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    backup.msg = "datei liegt in den downloads";
+  }
+  if (act === "copy") {
+    try { await navigator.clipboard.writeText(exportData()); backup.msg = "code kopiert ✓"; backup.paste = false; }
+    catch { Object.assign(backup, { paste: true, text: exportData(), msg: "markieren und selbst kopieren" }); }
+  }
+  if (act === "paste") Object.assign(backup, { paste: true, text: "", msg: "" });
+  if (act === "apply") return importData(menu.querySelector("textarea").value);
+  if (act === "revert" && backup.undo) { applyData(JSON.parse(backup.undo)); Object.assign(backup, { undo: null, msg: "vorheriger stand ist zurück" }); }
+  renderMenu();
+}
+function backupHtml() {
+  const b = (act, text) => `<button type="button" data-backup="${act}">${text}</button>`;
+  return `<h2>sicherung (becken + einstellungen)</h2><div class="row">${b("save", "datei speichern")}` +
+    `<label><input type="file" accept=".json,application/json" hidden><button type="button" data-backup="load">datei laden</button></label>` +
+    b("copy", "code kopieren") + b("paste", "code einfügen") + (backup.undo ? b("revert", "↶ import rückgängig") : "") + "</div>" +
+    (backup.paste ? `<textarea aria-label="Sicherungscode" spellcheck="false">${backup.text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</textarea><div class="row">${b("apply", "übernehmen")}</div>` : "") +
+    (backup.msg ? `<p role="status">${backup.msg}</p>` : "");
+}
+
+/* ---------- Bildschirm wach halten ---------- */
+let wakeLock = null, wakeMsg = "", wakeQueue = Promise.resolve();
+async function syncWake() {
+  const before = wakeMsg;
+  try {
+    if (!cfg.wach) { await wakeLock?.release(); wakeLock = null; wakeMsg = ""; }
+    else if (!("wakeLock" in navigator)) wakeMsg = "dieser browser kann das nicht";
+    else if (!document.hidden && (!wakeLock || wakeLock.released)) {
+      wakeLock = await navigator.wakeLock.request("screen"); wakeMsg = "aktiv, solange die app sichtbar ist";
+    }
+  } catch { wakeMsg = "vom system abgelehnt (energiesparmodus?)"; }
+  // nur bei neuer Meldung neu zeichnen, sonst geht ein laufender Tipp verloren
+  if (before !== wakeMsg && !menu.hidden) renderMenu();
+}
+const keepAwake = () => wakeQueue = wakeQueue.then(syncWake);   // nacheinander, kein Wettlauf
+document.addEventListener("visibilitychange", keepAwake);
+addEventListener("pointerdown", () => { if (cfg.wach) keepAwake(); });
+
 /* ---------- Builder ---------- */
 const bar = document.getElementById("build");
 const TOOLS = [["tang", "{} tang"], ["gras", "/| gras"], ["blatt", "<> blatt"], ["kies", "o0 kies"], ["weg", "✕ löschen"]];
@@ -697,6 +785,8 @@ function renderMenu() {
     group("pflanzen", "pflanzen", onoff) + (cfg.pflanzen ? colors("pflanzenfarbe", "plantScheme", PLANT_COLORS) + picker("plantScheme", "plantCustom", "plantCount") : "") + group("weiche flossen", "weich", onoff) + group("glow", "glow", [["aus"], ["weich"], ["stark"]]) +
     group("glitzern", "glitzer", onoff) + group("luftblasen", "blasen", onoff) +
     group("bildrate", "fps", [[20, "20 · akku"], [30, "30"], [60, "60 · flüssig"]]) +
+    group("bildschirm wach halten", "wach", onoff) + (wakeMsg ? `<p role="status">${wakeMsg}</p>` : "") +
+    backupHtml() +
     `<div class="row" style="margin-top:16px"><button type="button" data-act="reset">alles zurücksetzen</button></div>`;
   menu.scrollTop = scroll;
 }
@@ -710,22 +800,30 @@ function changed() { store(); recolor(); renderMenu(); layoutView(); }
 gear.addEventListener("click", () => toggleMenu(true));
 menu.addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.backup === "load") return menu.querySelector("input[type=file]").click();
+  if (b.dataset.backup) return backupAction(b.dataset.backup);
   if (b.dataset.act === "close") return toggleMenu(false);
   if (b.dataset.act === "build") { toggleMenu(false); return toggleBuild(true); }
   if (b.dataset.act === "dice") cfg.seed++;
-  else if (b.dataset.act === "reset") cfg = { ...DEFAULTS };
+  else if (b.dataset.act === "reset") { cfg = clone(DEFAULTS); keepAwake(); }
   else {
     const { k, v } = b.dataset;
     cfg[k] = v === "true" ? true : v === "false" ? false : isNaN(v) ? v : +v;
     if (k === "mood") setState("cruise");
+    if (k === "wach") keepAwake();
   }
   changed();
 });
 menu.addEventListener("input", e => {
   const { list, c: index } = e.target.dataset;
+  if (!list && e.target.dataset.bg === undefined) return;
   if (list) cfg[list] = cfg[list].map((c, i) => i === +index ? e.target.value : c);
   else if (e.target.dataset.bg !== undefined) cfg.bgColor = e.target.value;
   store(); recolor();
+});
+menu.addEventListener("change", async e => {
+  const file = e.target.type === "file" && e.target.files[0];
+  if (file) importData(file.size < 100000 ? await file.text() : "");
 });
 addEventListener("keydown", e => { if (e.key !== "Escape") return; if (building) toggleBuild(false); else toggleMenu(false); });
 
@@ -765,6 +863,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) save(
   build(); recolor(); resize();
   fish.x = W / 2; fish.y = H / 2; setState("cruise");
   requestAnimationFrame(frame);
+  keepAwake();
 })();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
