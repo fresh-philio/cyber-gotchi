@@ -26,12 +26,21 @@ canvas{display:block;width:100%;height:100%;touch-action:none;cursor:pointer}
 #menu button[aria-pressed=true]{border-color:currentColor;background:#ffffff1f}
 #menu input[type=color]{width:52px;height:40px;padding:0;border:1px solid #ffffff33;background:none}
 #gear[hidden]{display:none}
+#build{position:fixed;left:0;right:0;top:0;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;
+  padding:calc(8px + env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 8px max(8px,env(safe-area-inset-left));
+  font:13px CG,monospace;color:var(--ac,#6fdcff);background:#02070de6;border-bottom:1px solid currentColor}
+#build[hidden]{display:none}
+#build button{font:inherit;color:inherit;background:none;border:1px solid #ffffff33;min-height:40px;padding:6px 10px;cursor:pointer}
+#build button[aria-pressed=true]{border-color:currentColor;background:#ffffff1f}
+#build button:disabled{opacity:.35}
+#build small{flex-basis:100%;text-align:center;opacity:.7}
 </style>
 </head>
 <body>
 <canvas id="c" aria-label="Aquarium mit einem ASCII-Fisch. Tippen streut Futter."></canvas>
 <button id="gear" type="button" aria-label="Menü">≡</button>
 <div id="menu" hidden></div>
+<div id="build" hidden></div>
 <script>
 "use strict";
 const cv = document.getElementById("c"), ctx = cv.getContext("2d");
@@ -174,6 +183,8 @@ function layoutView() {
   VH = open && !side ? H - m.offsetHeight : H;
 }
 function resize() {
+  if (drag) drag = null;
+  selected = null;
   const oldW = W, oldH = H;
   DPR = Math.min(devicePixelRatio || 1, 2);
   W = cv.clientWidth; H = cv.clientHeight;
@@ -232,16 +243,33 @@ function setState(s) {
 }
 
 /* ---------- Einrichtung ---------- */
-const GRAVEL = [34, 46, 40, 28, 24, 30, 26, 22, 27, 38, 50, 44]; // Höhe je Abschnitt, von links nach rechts
-const PLANTS = [ // x = Anteil der Breite, h = Anteil der Höhe
-  { x: .07, h: .46, type: "tang" }, { x: .14, h: .24, type: "gras" }, { x: .27, h: .14, type: "blatt" },
-  { x: .74, h: .18, type: "gras" }, { x: .86, h: .36, type: "blatt" }, { x: .94, h: .52, type: "tang" },
-  { x: .02, h: .17, type: "gras", front: true }, { x: .98, h: .13, type: "blatt", front: true },
-];
+const COLS = 24;
+const resample = a => Array.from({ length: COLS }, (_, k) => {
+  const t = k / (COLS - 1) * (a.length - 1), i = Math.min(Math.floor(t), a.length - 2); return Math.round(lerp(a[i], a[i + 1], t - i));
+});
+const STANDARD = {
+  gravel: resample([34, 46, 40, 28, 24, 30, 26, 22, 27, 38, 50, 44]),
+  plants: [ // x = Anteil der Breite, h = Anteil der Höhe
+    { x: .07, h: .46, type: "tang" }, { x: .14, h: .24, type: "gras" }, { x: .27, h: .14, type: "blatt" },
+    { x: .74, h: .18, type: "gras" }, { x: .86, h: .36, type: "blatt" }, { x: .94, h: .52, type: "tang" },
+    { x: .02, h: .17, type: "gras", front: true }, { x: .98, h: .13, type: "blatt", front: true },
+  ],
+};
+const clone = o => JSON.parse(JSON.stringify(o));
+let layouts = {};
+try {
+  const s = JSON.parse(localStorage.getItem("cybergotchi-becken")) || {};
+  for (const k of ["hoch", "quer"]) if (s[k]?.gravel?.length === COLS && Array.isArray(s[k].plants)) layouts[k] = s[k];
+} catch {}
+const orient = () => W > H ? "quer" : "hoch";
+const layout = () => layouts[orient()] || layouts[orient() === "hoch" ? "quer" : "hoch"] || STANDARD;
+function ownLayout() { return layouts[orient()] ||= clone(layout()); }
+function saveLayouts() { try { localStorage.setItem("cybergotchi-becken", JSON.stringify(layouts)); } catch {} }
+const plantRef = () => Math.min(H, W * 1.4);
 function gravelH(x) {
   if (!cfg.kies) return 0;
-  const t = clamp(x / W, 0, 1) * (GRAVEL.length - 1), i = Math.min(Math.floor(t), GRAVEL.length - 2);
-  return lerp(GRAVEL[i], GRAVEL[i + 1], t - i);
+  const g = layout().gravel, t = clamp(x / W, 0, 1) * (COLS - 1), i = Math.min(Math.floor(t), COLS - 2);
+  return Math.min(lerp(g[i], g[i + 1], t - i), H * .35);
 }
 const floorY = x => H - gravelH(x) - 8;
 function buildBed() {
@@ -250,7 +278,7 @@ function buildBed() {
   const pal = cfg.gravelScheme === "eigene" ? cfg.gravelCustom.slice(0, cfg.gravelCount) : GRAVEL_COLORS[cfg.gravelScheme] || GRAVEL_COLORS.neon;
   const cols = pal.flatMap(c => [shade(c, .7), shade(c, 1)]);
   const hash = (a, b) => { const v = Math.sin(a * 91.7 + b * 47.3) * 43758.5453; return v - Math.floor(v); };
-  for (let j = 0, y = H - 4; y > H - 70; j++, y -= 7)
+  for (let j = 0, y = H - 4; y > H * .62; j++, y -= 7)
     for (let i = 0, x = 3; x < W + 6; i++, x += 8) {
       const top = H - gravelH(x);
       if (y < top + hash(i, 9) * 6 - 3) continue;
@@ -264,9 +292,9 @@ function plantColors(type) {
 }
 function drawPlants(time, front) {
   if (!cfg.pflanzen) return;
-  PLANTS.forEach((p, k) => {
+  layout().plants.forEach((p, k) => {
     if (!!p.front !== front) return;
-    const x0 = p.x * W, y0 = floorY(x0) + 8, step = CH * .9, n = Math.floor(p.h * Math.min(H, W * 1.4) / step);
+    const x0 = p.x * W, y0 = floorY(x0) + 8, step = CH * .9, n = Math.max(3, Math.floor(p.h * plantRef() / step));
     const col = plantColors(p.type);
     for (let i = 0; i < n; i++) {
       const f = i / n, sway = Math.sin(time * .8 + i * .28 + k * 1.7) * CW * 2.6 * f, y = y0 - i * step;
@@ -536,6 +564,8 @@ function draw(time) {
     lx.globalAlpha = .55; lx.drawImage(soft, 0, 0); lx.globalAlpha = 1;
   }
   drawPlants(time, true);
+  const sel = building && selected !== null && layout().plants[selected];
+  if (sel) put(lx, "^", "#ffffff", sel.x * W, floorY(sel.x * W) + 20);
   for (const f of food) put(lx, f.floor > 2.5 ? "." : f.w > .5 ? "*" : "•", TINT.food, f.x, f.y);
   for (const r of ripples) for (let i = 0; i < 8; i++) {
     const a = i / 8 * Math.PI * 2, d = 8 + r.age * 55;
@@ -562,6 +592,90 @@ function draw(time) {
   ctx.drawImage(layer, 0, 0);
 }
 
+/* ---------- Builder ---------- */
+const bar = document.getElementById("build");
+const TOOLS = [["tang", "{} tang"], ["gras", "/| gras"], ["blatt", "<> blatt"], ["kies", "o0 kies"], ["weg", "✕ löschen"]];
+let building = false, tool = "tang", front = false, selected = null, drag = null, history = [], bedDirty = false;
+const snapshot = () => JSON.stringify(layouts);
+function renderBar() {
+  const b = (attr, text, on, off) => `<button type="button" ${attr}${on === undefined ? "" : ` aria-pressed="${on}"`}${off ? " disabled" : ""}>${text}</button>`;
+  const hint = tool === "kies" ? "mit dem finger hügel ziehen" : tool === "weg" ? "pflanzen antippen oder drüberwischen"
+    : "tippen = setzen · ziehen = verschieben, höhe ändern";
+  bar.innerHTML = TOOLS.map(([v, t]) => b(`data-tool="${v}"`, t, tool === v)).join("") +
+    b('data-act="depth"', front ? "ebene: vorne" : "ebene: hinten") + b('data-act="undo"', "↶", undefined, !history.length) +
+    b('data-act="std"', "standard") + b('data-act="done"', "✓ fertig") + `<small>${hint}</small>`;
+}
+function toggleBuild(on) {
+  building = on; bar.hidden = !on; gear.hidden = on; drag = selected = null; history = [];
+  if (on) {
+    if (!cfg.kies || !cfg.pflanzen) { cfg.kies = cfg.pflanzen = true; store(); buildBed(); }
+    food = []; renderBar();
+  } else saveLayouts();
+}
+bar.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const act = b.dataset.act;
+  if (act === "done") return toggleBuild(false);
+  if (b.dataset.tool) tool = b.dataset.tool;
+  if (act === "depth") {
+    front = !front;
+    if (selected !== null) { history.push(snapshot()); ownLayout().plants[selected].front = front; }
+  }
+  if (act === "undo" && history.length) { layouts = JSON.parse(history.pop()); selected = null; buildBed(); }
+  if (act === "std") { history.push(snapshot()); layouts[orient()] = clone(STANDARD); selected = null; buildBed(); }
+  saveLayouts(); renderBar();
+});
+function hitPlant(x, y) {
+  let best = -1, bd = 20;
+  layout().plants.forEach((p, i) => {
+    const px = p.x * W, base = floorY(px) + 8, d = Math.abs(px - x);
+    if (d < bd && y > base - p.h * plantRef() - 24 && y < base + 30) best = i, bd = d;
+  });
+  return best;
+}
+const heightAt = (x, y) => clamp((floorY(x) + 8 - y) / plantRef(), .06, .7);
+function paintGravel(x, y) {
+  const g = ownLayout().gravel, want = clamp(H - y, 8, H * .35), c = x / W * (COLS - 1);
+  for (let i = 0; i < COLS; i++) {
+    const w = clamp(1.6 - Math.abs(i - c), 0, 1);
+    if (w) g[i] = Math.round(lerp(g[i], want, w));
+  }
+  bedDirty = true;
+}
+function erase(x, y) {
+  const i = hitPlant(x, y);
+  if (i >= 0) { ownLayout().plants.splice(i, 1); selected = null; }
+}
+function buildDown(x, y) {
+  history.push(snapshot()); history = history.slice(-30);
+  if (tool === "kies") { drag = { x, y }; paintGravel(x, y); }
+  else if (tool === "weg") { drag = { x, y }; erase(x, y); }
+  else {
+    let i = hitPlant(x, y);
+    const l = ownLayout();
+    if (i < 0) {
+      if (l.plants.length >= 24) return;           // Leistung schonen
+      i = l.plants.push({ x: clamp(x / W, .01, .99), h: heightAt(x, y), type: tool, front }) - 1;
+      drag = { x, y, moved: true };
+    } else { drag = { x, y, moved: false }; front = !!l.plants[i].front; }
+    selected = i;
+  }
+  renderBar();
+}
+function buildMove(x, y) {
+  if (!drag) return;
+  if (tool === "kies") {
+    const n = Math.ceil(Math.abs(x - drag.x) / 8) || 1;    // Lücken bei schnellem Wischen füllen
+    for (let s = 1; s <= n; s++) paintGravel(lerp(drag.x, x, s / n), lerp(drag.y, y, s / n));
+    drag = { x, y };
+  } else if (tool === "weg") erase(x, y);
+  else if (selected !== null && (drag.moved ||= Math.hypot(x - drag.x, y - drag.y) > 8)) {
+    const p = ownLayout().plants[selected];
+    p.x = clamp(x / W, .01, .99); p.h = heightAt(x, y);
+  }
+}
+function buildEnd() { if (drag) { drag = null; saveLayouts(); renderBar(); } }
+
 /* ---------- Eingabe & Loop ---------- */
 const menu = document.getElementById("menu"), gear = document.getElementById("gear");
 const group = (title, key, options, extra = "") => `<h2>${title}</h2><div class="row">` +
@@ -574,6 +688,7 @@ function renderMenu() {
     [1, 2, 3].map(n => `<button type="button" data-k="${count}" data-v="${n}" aria-pressed="${cfg[count] === n}">${n}</button>`).join("") + "</div>";
   const colors = (title, key, table) => group(title, key, [...Object.keys(table), "eigene"].map(k => [k]));
   menu.innerHTML = `<header><b>// einstellungen</b><button type="button" data-act="close" aria-label="Schließen">✕</button></header>` +
+    `<div class="row" style="margin-top:10px"><button type="button" data-act="build">✎ becken einrichten</button></div>` +
     group("temperament", "mood", Object.keys(MOODS).map(k => [k])) +
     colors("farbschema fisch", "scheme", SCHEMES) + picker("scheme", "custom", "count") +
     group("muster", "pattern", [["verlauf"], ["flecken"], ["einfarbig"]], cfg.pattern === "flecken" ? `<button type="button" data-act="dice">↻ neu würfeln</button>` : "") +
@@ -596,6 +711,7 @@ gear.addEventListener("click", () => toggleMenu(true));
 menu.addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.act === "close") return toggleMenu(false);
+  if (b.dataset.act === "build") { toggleMenu(false); return toggleBuild(true); }
   if (b.dataset.act === "dice") cfg.seed++;
   else if (b.dataset.act === "reset") cfg = { ...DEFAULTS };
   else {
@@ -611,9 +727,10 @@ menu.addEventListener("input", e => {
   else if (e.target.dataset.bg !== undefined) cfg.bgColor = e.target.value;
   store(); recolor();
 });
-addEventListener("keydown", e => { if (e.key === "Escape") toggleMenu(false); });
+addEventListener("keydown", e => { if (e.key !== "Escape") return; if (building) toggleBuild(false); else toggleMenu(false); });
 
 cv.addEventListener("pointerdown", e => {
+  if (building) { cv.setPointerCapture(e.pointerId); return buildDown(e.offsetX, e.offsetY); }
   if (!menu.hidden) return toggleMenu(false);
   const x = e.offsetX, y = e.offsetY;
   ripples.push({ x, y, age: 0 });
@@ -630,11 +747,15 @@ cv.addEventListener("pointerdown", e => {
   for (let i = 0; i < 3; i++) food.push({ x: x + rnd(-16, 16), y: Math.max(34, y + rnd(-8, 8)), age: 0, floor: 0, chase: 0, w: Math.random() });
   food = food.slice(-18);
 });
-let last = 0, acc = 0;
+cv.addEventListener("pointermove", e => { if (building) buildMove(e.offsetX, e.offsetY); });
+cv.addEventListener("pointerup", buildEnd);
+cv.addEventListener("pointercancel", buildEnd);
+let last = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (now - last < 1000 / cfg.fps - 3) return; // Bildrate gedeckelt, schont den Akku
   const dt = Math.min(.05, (now - last) / 1000 || .016); last = now;
+  if (bedDirty) { buildBed(); bedDirty = false; }
   update(dt); draw(now / 1000);
 }
 addEventListener("resize", resize);
