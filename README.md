@@ -1,4 +1,4 @@
-# Cyber-Gotchi (v0.8)
+# Cyber-Gotchi (v0.9)
 ASCII-Fisch im Neon-Aquarium. Tippen ins Wasser = Futter, Tippen auf den Fisch = er flüchtet. Menü → "becken einrichten" öffnet den Builder.
 
 Deployment: Dateien ins Repo-Root, dann Settings → Pages → Branch `main`.
