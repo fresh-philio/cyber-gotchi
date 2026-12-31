@@ -106,8 +106,13 @@ const SPECIES = {
   piranha: { name: "piranha", scale: .92, speed: 1, wave: 1, flow: .6, nat: ["#5d7590", "#b9cbdc", "#ff3b28"], teeth: true,
     prof: [[-.52,.08,.08,.04],[-.35,.16,.17,.07],[-.1,.34,.33,.12],[.16,.44,.4,.15],[.42,.39,.36,.15],[.62,.28,.27,.13],[.78,.17,.2,.1],[.89,.04,.14,.05]],
     tail: forked(-.5, .42, .06, .32), dorsal: { a: -.2, b: .16, h: .22, sweep: .18 }, anal: { a: -.34, b: .06, h: .17, sweep: .16 }, eye: [.6, .12, .072], pec: .9 },
-  guppy: { name: "guppy-schwarm", scale: .7, nat: ["#ffd23f", "#ff5ad1", "#3dfff0", "#ff7a2f", "#8aff5c", "#9a7bff"] },
+  skalar: { name: "skalar", scale: .72, speed: .65, wave: .7, flow: 1.1, nat: ["#eef4ff", "#9db6cf", "#56607c"], tall: true,
+    prof: [[-.42,.09,.09,.035],[-.25,.21,.21,.05],[-.02,.42,.41,.07],[.2,.47,.44,.085],[.42,.37,.33,.08],[.62,.21,.18,.065],[.76,.1,.09,.045],[.86,.03,.03,.02]],
+    tail: { x0: -.4, len: s => .34 + .22 * Math.abs(s) * Math.abs(s), y: (s, t) => s * (.08 + t * .28) },
+    dorsal: { a: -.28, b: .24, h: .68, sweep: .62, point: true }, anal: { a: -.3, b: .2, h: .66, sweep: .6, point: true },
+    threads: { x: .32, y: -.36, dx: -.42, dy: -.78 }, eye: [.6, .08, .07], pec: .8 },
   qualle: { name: "qualle", scale: .85, nat: ["#ff7ad9", "#b58cff", "#6fe8ff"] },
+  oktopus: { name: "oktopus", scale: 1, nat: ["#ff5a36", "#ff9a6a", "#ffd9c2"] },
 };
 const hasModel = k => !!SPECIES[k].prof;
 function profile(prof, x) {
@@ -165,9 +170,14 @@ function build(sp, step, ring, f = 1) {   // f > 1 = gröbere Flossen
   for (const [fin, sign, ch] of [[sp.dorsal, 1, "/"], [sp.anal, -1, "\\"]])
     for (let t = 0; t <= 1; t += .025 * f) for (let h = 0; h <= 1; h += .07 * f) {
       const x = lerp(fin.a, fin.b, t), base = at(x)[sign > 0 ? 0 : 1];
-      const hh = fin.h * Math.sin(Math.PI * clamp(t * .85 + .08, 0, 1));
+      const arch = Math.sin(Math.PI * clamp(t * .85 + .08, 0, 1));
+      const hh = fin.h * (fin.point ? .16 + .84 * Math.pow(Math.sin(Math.PI * clamp(t * .8 + .06, 0, 1)), 4) : arch);   // Skalar: spitzes Segel
       add(x - h * fin.sweep, sign * (base + h * hh), 0, sign > 0 && h > .8 ? "^" : ch, "fin", h, null);
     }
+  if (sp.threads) for (const side of [1, -1]) for (let t = 0; t <= 1; t += .018 * f) {   // lange Bauchfäden
+    const F = sp.threads;
+    add(F.x + F.dx * t + (side > 0 ? 0 : .08 * t), F.y + F.dy * t + .12 * t * t, side * (.04 + t * .06), t > .85 ? "." : "/", "fin", t, null);
+  }
   // Brustflossen
   for (const side of [1, -1]) for (let t = 0; t <= 1; t += .05 * f) for (let s = -1; s <= 1; s += .1 * f) {
     add(.34 - t * .24 * sp.pec, -.08 - t * .08 * sp.pec + s * t * .09, side * (at(.3)[2] + .02 + t * .09), t > .8 ? "'" : "~", "pec", t, null);
@@ -204,7 +214,7 @@ const DEFAULTS = {
   gravelScheme: "neon", gravelCustom: ["#8a6f4d", "#d8c8a0", "#444c58"], gravelCount: 2,
   fishes: null, bg: "tiefsee", bgColor: "#10243a", weich: true, kies: true, pflanzen: true, glow: "weich", glitzer: false, blasen: true, fps: 30 };
 const STORE_LIMIT = 60;   // nur Schutz gegen kaputte Importe, kein Spiellimit
-const FISH = { id: 1, species: "gold", n: 9, on: true, size: 1, mood: "ruhig", scheme: "neon", custom: ["#ff8a00", "#ffffff", "#2a6bff"], count: 2, pattern: "verlauf", seed: 7 };
+const FISH = { id: 1, species: "gold", on: true, size: 1, mood: "ruhig", scheme: "neon", custom: ["#ff8a00", "#ffffff", "#2a6bff"], count: 2, pattern: "verlauf", seed: 7 };
 function cleanFish(src, i) {
   const out = clone(FISH), color = c => /^#[0-9a-f]{6}$/i.test(c);
   const oneOf = { mood: Object.keys(MOODS), species: Object.keys(SPECIES), scheme: ["natur", ...Object.keys(SCHEMES), "eigene"], pattern: ["verlauf", "flecken", "einfarbig"], count: [1, 2, 3] };
@@ -213,7 +223,7 @@ function cleanFish(src, i) {
   if (typeof src?.on === "boolean") out.on = src.on;
   if (Number.isFinite(src?.size)) out.size = clamp(src.size, .5, 1.15);
   if (Number.isFinite(src?.seed)) out.seed = src.seed;
-  if (Number.isFinite(src?.n)) out.n = clamp(Math.round(src.n), 3, 24);
+  if (src?.species === "guppy") out.species = "skalar";   // Guppys gibt es nicht mehr
   out.id = i + 1;
   return out;
 }
@@ -262,7 +272,7 @@ function syncActors() {
   recolor();
   for (const a of actors) {
     const x = rnd(.3, .7) * VW, y = rnd(.25, .7) * VH;
-    if (a.kind === "guppy") syncSwarm(a);
+    if (a.kind === "oktopus") a.s ||= newOcto(x);
     else if (a.kind === "qualle") a.s ||= { x, y, tx: x, ty: y, vx: 0, vy: 0, phase: rnd(0, 6), kick: 0, depth: 1 };
     else if (!a.s) {
       a.s = { x, y, speed: 0, yaw: Math.random() < .5 ? 0 : Math.PI, pitch: 0, phase: rnd(0, 9), amp: .5,
@@ -303,12 +313,12 @@ function resize() {
   for (const m of mips) { m.width = pw = Math.ceil(pw / 2); m.height = ph = Math.ceil(ph / 2); }
   softA.width = mips[0].width; softA.height = mips[0].height; softB.width = mips[1].width; softB.height = mips[1].height;
   layoutView();
-  if (oldW) for (const a of actors) for (const s of [a.s, ...(a.members || [])]) { s.x *= W / oldW; s.y *= H / oldH; s.tx *= W / oldW; s.ty *= H / oldH; }
+  if (oldW) for (const a of actors) for (const s of [a.s]) { s.x *= W / oldW; s.y *= H / oldH; s.tx *= W / oldW; s.ty *= H / oldH; }
   syncActors();
 }
 
 function newTarget() {
-  const mx = Math.min(L * .55, VW * .34), my = Math.min(L * .38, VH * .25);
+  const mx = Math.min(L * .55, VW * .34), my = Math.min(L * (SPECIES[me.kind].tall ? .5 : .38), VH * .3);
   // meist in Blickrichtung weiterschwimmen, seltener umdrehen
   let dir = fish.yawGoal === 0 ? 1 : -1;
   const room = dir > 0 ? VW - mx - fish.x : fish.x - mx;
@@ -368,7 +378,7 @@ function cleanLayouts(src) {
     const l = src?.[k];
     if (l?.gravel?.length !== COLS || !Array.isArray(l.plants)) continue;
     out[k] = { gravel: l.gravel.map(v => num(v, 8, 1200)),
-      plants: l.plants.filter(p => ["tang", "gras", "blatt"].includes(p?.type)).slice(0, 24)
+      plants: l.plants.filter(p => ["tang", "gras", "blatt", "stein", "schaedel"].includes(p?.type)).slice(0, 24)
         .map(p => ({ x: num(p.x, 0, 1), h: num(p.h, .06, .7), type: p.type, front: !!p.front })) };
   }
   return out;
@@ -410,6 +420,7 @@ function drawPlants(time, front) {
   if (!cfg.pflanzen) return;
   layout().plants.forEach((p, k) => {
     if (!!p.front !== front) return;
+    if (DECOR[p.type]) return drawDecor(p, k);
     const x0 = p.x * W, y0 = floorY(x0) + 8, step = CH * .9, n = Math.max(3, Math.floor(p.h * plantRef() / step));
     const col = plantColors(p.type);
     for (let i = 0; i < n; i++) {
@@ -448,12 +459,12 @@ function update(dt) {
   }
   food = food.filter(f => f.floor < 4 && f.chase < 20);   // am Boden oder unerreichbar: weg
   each(() => think(dt));
-  for (const a of actors) if (a.kind === "guppy") swim(a, dt); else if (a.kind === "qualle") pulse(a, dt);
+  for (const a of actors) if (a.kind === "oktopus") crawl(a, dt); else if (a.kind === "qualle") pulse(a, dt);
   spread(dt);
   drift(dt);
 }
 function spread(dt) {   // Fische weichen einander aus, statt übereinander zu kleben
-  const solid = actors.filter(a => a.kind !== "guppy");
+  const solid = actors.filter(a => a.kind !== "oktopus");
   for (let i = 0; i < solid.length; i++) for (let j = i + 1; j < solid.length; j++) {
     const a = solid[i], b = solid[j], p = a.s, q = b.s;
     if (p.state === "eat" || q.state === "eat") continue;
@@ -546,8 +557,9 @@ function think(dt) {
   // beim Fressen darf er näher an Glas und Boden
   const eating = fish.state === "eat", low = eating || fish.state === "forage";
   const tall = Math.abs(Math.sin(fish.pitch));
-  const mx = eating ? L * .28 : Math.min(L * (SPECIES[me.kind].tail.veil ? .72 : .55), VW * .34), top = Math.min(L * lerp(eating ? .14 : .28, .48, tall), VH * .3);
-  const bottom = Math.min(VH, floorY(fish.x) + (low ? 8 : -6)) - L * lerp(eating ? .1 : .22, .44, tall);
+  const reach = SPECIES[me.kind].tall ? .48 : 0;
+  const mx = eating ? L * .28 : Math.min(L * (SPECIES[me.kind].tail.veil ? .72 : .55), VW * .34), top = Math.min(L * Math.max(reach, lerp(eating ? .14 : .28, .48, tall)), VH * .34);
+  const bottom = Math.min(VH, floorY(fish.x) + (low ? 8 : -6)) - L * Math.max(low ? reach * .5 : reach, lerp(eating ? .1 : .22, .44, tall));
   fish.x += (clamp(fish.x, mx, VW - mx) - fish.x) * Math.min(1, dt * 4);
   fish.y += (clamp(fish.y, top, Math.max(top, bottom)) - fish.y) * Math.min(1, dt * 4);
 
@@ -574,116 +586,214 @@ function drift(dt) {
   ripples = ripples.filter(r => r.age < .8);
 }
 
-/* ---------- Guppy-Schwarm ---------- */
-function syncSwarm(a) {
-  const home = a.s || { x: rnd(.3, .7) * VW, y: rnd(.3, .6) * VH };
-  a.s ||= { x: home.x, y: home.y, tx: home.x, ty: home.y, t: 0, depth: 1 };
-  a.members ||= [];
-  while (a.members.length < a.def.n) {
-    const x = home.x + rnd(-60, 60), y = home.y + rnd(-40, 40);
-    a.members.push({ x, y, tx: x, ty: y, vx: rnd(-30, 30), vy: 0, dir: 1, phase: rnd(0, 6), own: rnd(.75, 1.15), scare: 0 });
+const fineH = () => Math.round(Math.max(5, CH * .66) * DPR) / DPR;
+function fineGlyph(g, col, x, y, alpha, ch, to = lx) {
+  const key = g + col + ch; let img = atlas.get(key);
+  if (!img) {
+    img = document.createElement("canvas"); img.width = img.height = Math.ceil(ch * DPR * 2);
+    const c = img.getContext("2d"); c.font = `bold ${ch * DPR * 1.3}px CG, monospace`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = col;
+    c.fillText(g, img.width / 2, img.height / 2); atlas.set(key, img);
   }
-  a.members.length = a.def.n;
+  to.globalAlpha = alpha; to.drawImage(img, Math.round(x * DPR - img.width / 2), Math.round(y * DPR - img.height / 2));
 }
-function swim(a, dt) {
-  const s = a.s, m = MOODS[a.def.mood], unit = lenOf(a), list = a.members;
-  const room = unit * .3;
-  if ((s.t -= dt) <= 0 || Math.hypot(s.tx - s.x, s.ty - s.y) < unit * .2) {   // gemeinsames Ziel
-    s.t = rnd(...m.cruise); s.tx = rnd(room, VW - room); s.ty = rnd(VH * .12, VH * .75);
+
+/* ---------- Brocken und Totenkopf ---------- */
+const DECOR = { stein: 1.35, schaedel: .66 };   // halbe Breite je Höhe
+const decorCache = new Map();
+const decorH = p => p.h * plantRef();
+function drawDecor(p, k) {
+  const tall = decorH(p), half = tall * DECOR[p.type], x0 = p.x * W, base = floorY(x0) + 12;
+  const ch = Math.round(clamp(tall / 17, 4.5, CH) * DPR) / DPR, cw = ch * .62;
+  const key = [p.type, Math.round(tall), k, ch, DPR].join();
+  let img = decorCache.get(key);
+  if (!img) {
+    if (decorCache.size > 40) decorCache.clear();
+    img = document.createElement("canvas"); img.width = Math.ceil((half + cw) * 2 * DPR); img.height = Math.ceil((tall + ch * 2) * DPR);
+    paintDecor(img.getContext("2d"), p.type, k, tall, half, ch, cw);
+    decorCache.set(key, img);
   }
-  let cx = 0, cy = 0, ax = 0, ay = 0;
-  for (const g of list) { cx += g.x; cy += g.y; ax += g.vx; ay += g.vy; }
-  cx /= list.length; cy /= list.length; ax /= list.length; ay /= list.length;
-  s.x = cx; s.y = cy;
-  const top = 45, bottom = x => Math.min(VH, floorY(x)) - CH * 3;
-  for (const g of list) {
-    let fx = (s.tx - g.x) * .25 + (cx - g.x) * .7 + (ax - g.vx) * .8, fy = (s.ty - g.y) * .25 + (cy - g.y) * .9 + (ay - g.vy) * .8;
-    fx += Math.sin(g.phase * .37 + g.own * 20) * unit * .25; fy += Math.cos(g.phase * .29 + g.own * 11) * unit * .2;   // jeder für sich
-    for (const o of list) {
-      if (o === g) continue;
-      const dx = g.x - o.x, dy = (g.y - o.y) * 1.8, d = Math.hypot(dx, dy) || 1, min = guppyLen(a) * 1.05;
-      if (d < min) { fx += dx / d * (min - d) * 5; fy += dy / d * (min - d) * 3; }
-    }
-    let speed = unit * (m.speed[0] + m.speed[1]) * .6 * g.own;
-    let best, bd = unit * 1.6;
-    if (satiety < .98) for (const f of food) { const d = Math.hypot(f.x - g.x, f.y - g.y); if (d < bd) bd = d, best = f; }
-    if (best) {
-      fx = (best.x - g.x) * 4; fy = (best.y - g.y) * 4; speed *= 1.5;
-      if (bd < guppyLen(a) * .4) { food.splice(food.indexOf(best), 1); blub(rnd(400, 600), .08); satiety = Math.min(1, satiety + .03); save(); }
-    }
-    if ((g.scare -= dt) > 0) speed = unit * 2;
-    g.vx += fx * dt; g.vy += fy * dt;
-    const v = Math.hypot(g.vx, g.vy) || 1, to = v + (clamp(v, speed * .45, speed) - v) * Math.min(1, dt * (g.scare > 0 ? 1 : 3));
-    g.vx *= to / v; g.vy *= to / v;
-    g.vy *= Math.exp(-dt * .7);   // Fische schwimmen eher waagerecht
-    g.x += g.vx * dt; g.y += g.vy * dt;
-    const edge = guppyLen(a) * .6;
-    if (g.x < edge * 2) g.vx += unit * 2 * dt; if (g.x > VW - edge * 2) g.vx -= unit * 2 * dt;
-    g.x = clamp(g.x, edge, VW - edge); g.y = clamp(g.y, top, Math.max(top, bottom(g.x)));
-    if (Math.abs(g.vx) > unit * .03) g.dir = g.vx > 0 ? 1 : -1;
-    g.turn = (g.turn ?? g.dir) + clamp(g.dir - (g.turn ?? g.dir), -dt * 7, dt * 7);   // weich wenden
-    g.phase += dt * (5 + to / unit * 18);
-  }
+  lx.drawImage(img, Math.round(x0 * DPR - img.width / 2), Math.round((base + ch) * DPR - img.height));
 }
-// Guppys werden einmal als kleine ASCII-Bilder gemalt (Körper, Zeichnung, Fächerschwanz) und dann nur bewegt
-const guppyLen = a => lenOf(a) * .52;
-const GUPPY_NAT = [["#bfe8ff", "#3dfff0", "#ff7a2f"], ["#9fd8ff", "#ffe23f", "#ff3fd4"], ["#d0fff0", "#4f9dff", "#ff3b4a"],
-  ["#e6dcff", "#ff9a3c", "#9a6cff"], ["#bfffd8", "#ff5ad1", "#4dff9a"]];
-const FRAMES = 10;
-function guppySprite(len, [skin, mark, fan], phase, seed) {
-  const ch = Math.max(4.5, len / 17), cw = ch * .62, unit = len / 2;
-  const cols = Math.ceil(2.15 * unit / cw), rows = Math.ceil(1.35 * unit / ch) | 1;
-  const c = document.createElement("canvas"); c.width = Math.ceil(cols * cw * DPR); c.height = Math.ceil(rows * ch * DPR);
-  const x2 = c.getContext("2d");
-  x2.font = `bold ${ch * DPR * 1.25}px CG, monospace`; x2.textAlign = "center"; x2.textBaseline = "middle";
-  const hash = (i, j) => { const v = Math.sin(i * 12.9898 + j * 78.233 + seed * 37.7) * 43758.5453; return v - Math.floor(v); };
-  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
-    const x = ((i + .5) * cw - cols * cw / 2) / unit; let y = -((j + .5) * ch - rows * ch / 2) / unit;
-    const back = clamp((.3 - x) / 1.3, 0, 1);
-    y -= Math.sin(phase + x * 3.2) * .17 * back * back;                       // Schwanzschlag
+function paintDecor(c, type, k, tall, half, ch, cw) {
+  const mid = c.canvas.width / DPR / 2, foot = c.canvas.height / DPR - ch;
+  for (let y = ch / 2; y < tall; y += ch) for (let x = -half + cw / 2; x < half; x += cw) {
+    const u = x / half, v = y / tall;                     // v = 0 unten
     let g = null, col, alpha = 1;
-    const bx = (x + .12) / 1.14;                                              // 0 = Schwanzstiel, 1 = Schnauze
-    const half = bx >= 0 && bx <= 1 ? .085 + .23 * Math.pow(Math.sin(Math.PI * Math.pow(bx, 1.25) * .93), 1.2) : 0;
-    const t = (-.1 - x) / .92, spread = t > 0 ? .08 + .52 * Math.pow(t, .75) : 0, q = spread ? y / spread : 0;
-    const eye = Math.hypot(x - .68, y - .05);
-    if (eye < .06) { g = "@"; col = "#06121f"; }
-    else if (eye < .12) { g = "0"; col = "#fff6a8"; }
-    else if (Math.abs(y) <= half) {
-      const r = y / half;
-      g = bx > .9 ? ":" : r > .45 ? (i + j) & 1 ? "%" : "#" : r < -.45 ? "=" : (i + j) & 1 ? "(" : "{";
-      col = r > .45 ? shade(mark, .85) : x < .2 && r > -.45 ? mark : r < -.45 ? shade(skin, 1.15) : skin;
-      if (x < .06) col = mark;
-    } else if (t > 0 && t <= 1 - .2 * q * q && Math.abs(q) <= 1) {
-      g = t > .82 ? ":" : q > .3 ? "\\" : q < -.3 ? "/" : "=";
-      col = t < .25 ? mark : hash(Math.floor(i / 2), Math.floor(j / 2)) > .76 ? shade(mark, 1.2) : fan;
-      if (t > .45 && hash(i, j) > .9) { g = "o"; col = "#ffffff"; }
-      alpha = t > .82 ? .7 : 1;
-    } else if (x > -.05 && x < .42 && y > 0 && y < half + .3 * clamp((.42 - x) / .4, 0, 1)) { g = y > half + .14 ? "^" : "/"; col = fan; alpha = .85; }
-    else if (x > .16 && x < .42 && y < 0 && y > -half - .16 * (.42 - x) / .26) { g = "'"; col = mark; alpha = .8; }
-    if (!g) continue;
-    x2.globalAlpha = alpha; x2.fillStyle = col;
-    x2.fillText(g, (i + .5) * cw * DPR, (j + .5) * ch * DPR);
+    if (type === "stein") {
+      const bump = noise(u * 2.6 + k * 7, v * 2.6, 0, 3), r = Math.hypot(u, v * .98) + (bump - .5) * .34;
+      if (r > .97) continue;
+      const light = clamp(v * .8 - u * .25 + noise(u * 6, v * 6, k, 9) * .6, 0, 1);
+      g = r > .84 ? (u < -.35 ? "/" : u > .35 ? "\\" : "^") : light > .7 ? "%" : light > .45 ? "#" : light > .25 ? "=" : ":";
+      col = r > .84 || light > .7 ? "#8fa3bd" : light > .4 ? "#5f7390" : "#3d4c66";
+    } else {
+      const eye = Math.hypot((Math.abs(u) - .4) * .66, v - .53), nose = Math.abs(u) * .66 < (.45 - v) * .6 && v > .33;
+      const skull = Math.hypot(u * .66, (v - .63) * 1.08) < .37, cheek = Math.abs(u) < .7 - (.4 - v) * .5 && v > .3 && v < .55, jaw = Math.abs(u) < .5 && v > .04 && v <= .32;
+      if (!skull && !cheek && !jaw) continue;
+      if (eye < .12 || nose) { g = "."; col = "#2b3550"; alpha = .8; }
+      else if (v > .2 && v < .3 && Math.abs(u) < .46) { g = Math.floor(x / cw) & 1 ? "|" : "H"; col = "#e8eef8"; }
+      else if (v > .15 && v <= .2) { g = "-"; col = "#59647c"; }
+      else {
+        const light = clamp(v * .9 - u * .45, 0, 1);
+        g = eye < .17 ? "@" : light > .65 ? "8" : light > .4 ? "0" : light > .2 ? "o" : ":";
+        col = eye < .17 || light <= .2 ? "#76829c" : light > .5 ? "#dbe3f0" : "#a9b4ca";
+      }
+    }
+    c.globalAlpha = 1; c.fillStyle = "#08111f";      // verdeckt Kies und Pflanzen dahinter
+    c.fillRect((mid + x - cw / 2) * DPR, (foot - y - ch / 2) * DPR, cw * DPR + 1, ch * DPR + 1);
+    fineGlyph(g, col, mid + x, foot - y, alpha, ch, c);
   }
-  return c;
 }
-function makeSprites(a) {
-  const len = guppyLen(a), { pal, natur } = a.look, p = i => pal[i % pal.length];
-  const sets = natur ? GUPPY_NAT : [0, 1, 2].map(i => [shade(p(i), 1.3), p(i + 1), p(i + 2)]);
-  a.sprites = sets.map((s, v) => Array.from({ length: FRAMES }, (_, f) => guppySprite(len, s, f / FRAMES * Math.PI * 2, v + a.def.seed)));
+// Oberfläche, auf der der Oktopus sitzen und seine Arme ablegen kann
+function surfaceY(x) {
+  let y = floorY(x) + 8;
+  if (cfg.pflanzen) for (const p of layout().plants) if (DECOR[p.type]) {
+    const tall = decorH(p), half = tall * DECOR[p.type], px = p.x * W, u = (x - px) / half;
+    if (Math.abs(u) < 1) y = Math.min(y, floorY(px) + 12 - tall * Math.sqrt(1 - u * u) * .96);
+  }
+  return y;
 }
-function drawSwarm(a) {
-  if (!a.sprites) makeSprites(a);
-  a.members.forEach((g, i) => {
-    const frames = a.sprites[i % a.sprites.length];
-    const img = frames[((Math.floor(g.phase / (Math.PI * 2) * FRAMES) % FRAMES) + FRAMES) % FRAMES];
-    const size = .82 + (g.own - .75) * .7, turn = g.turn ?? g.dir;
-    lx.save(); lx.translate(g.x * DPR, g.y * DPR);
-    lx.scale((turn < 0 ? -1 : 1) * Math.max(.18, Math.abs(turn)) * size, size);
-    lx.rotate(clamp(Math.atan2(g.vy, Math.abs(g.vx) + 1), -.6, .6));
-    lx.drawImage(img, -img.width / 2, -img.height / 2);
-    lx.globalCompositeOperation = "lighter"; lx.globalAlpha = .28; lx.drawImage(img, -img.width / 2, -img.height / 2);   // Leuchten
-    lx.restore();
-  });
+function ensureDecor() {   // mit dem Oktopus kommt etwas zum Draufsitzen ins Becken
+  if (layout().plants.some(p => DECOR[p.type])) return;
+  const l = ownLayout();
+  l.plants = l.plants.slice(0, 22);
+  l.plants.push({ x: .3, h: .12, type: "stein", front: false }, { x: .76, h: .13, type: "schaedel", front: false });
+  cfg.pflanzen = true; saveLayouts(); store();
+}
+
+/* ---------- Oktopus ---------- */
+function newOcto(x) { return { x, y: surfaceY(x) - 20, tx: x, ty: 0, vx: 0, vy: 0, state: "sit", t: rnd(3, 8), swim: 0, camo: 0, blink: 3, reach: 0, food: null, depth: 1 }; }
+function perch() {
+  const spots = cfg.pflanzen ? layout().plants.filter(p => DECOR[p.type]) : [];
+  return spots.length && Math.random() < .8 ? spots[Math.floor(Math.random() * spots.length)].x * W + rnd(-10, 10) : rnd(VW * .15, VW * .85);
+}
+function startle(a, fromX) {
+  const s = a.s; s.state = "jet"; s.t = 5; s.tx = clamp(s.x < fromX ? s.x - VW * .4 : s.x + VW * .4, VW * .12, VW * .88); s.ty = VH * rnd(.25, .45);
+  s.camo = 0; s.food = null;
+  for (let i = 0; i < 46; i++) ink.push({ x: s.x + rnd(-12, 12), y: s.y + rnd(-12, 12), vx: rnd(-35, 35), vy: rnd(-30, 25), age: rnd(0, .6) });
+}
+let ink = [];
+function crawl(a, dt) {
+  const s = a.s, unit = lenOf(a), R = unit * .14, m = MOODS[a.def.mood], seat = x => surfaceY(x) - R * .8;
+  s.t -= dt;
+  if (s.state === "sit") {
+    s.vx *= Math.exp(-dt * 4); s.vy = 0;
+    s.y += (seat(s.x) - s.y) * Math.min(1, dt * 2.5);
+    if (s.t <= 0) {
+      s.tx = clamp(perch(), unit * .4, VW - unit * .4);
+      s.state = Math.random() < m.dash + .2 ? "jet" : "crawl";
+      s.ty = VH * rnd(.3, .55); s.t = s.state === "jet" ? 5 : 30;
+    }
+  } else if (s.state === "crawl") {
+    const d = s.tx - s.x;
+    s.vx += (clamp(d, -1, 1) * unit * (m.speed[0] + .03) - s.vx) * Math.min(1, dt * 2);
+    s.x += s.vx * dt; s.y += (seat(s.x) - s.y) * Math.min(1, dt * 2);
+    if (Math.abs(d) < 6 || s.t <= 0) { s.state = "sit"; s.t = rnd(...m.rest) * 1.5; }
+  } else {   // Rückstoß: Stoß, gleiten, sinken
+    const dx = s.tx - s.x, dy = s.ty - s.y, d = Math.hypot(dx, dy) || 1;
+    const pump = .55 + .45 * Math.max(0, Math.sin(performance.now() / 260));
+    s.vx += (dx / d * unit * .5 * pump - s.vx) * Math.min(1, dt * 1.6);
+    s.vy += (dy / d * unit * .5 * pump - s.vy) * Math.min(1, dt * 1.6);
+    s.x += s.vx * dt; s.y = Math.min(s.y + s.vy * dt, seat(s.x));
+    if (d < unit * .15 || s.t <= 0) { s.state = "crawl"; s.t = 6; s.tx = clamp(s.x + rnd(-unit, unit) * .3, unit * .4, VW - unit * .4); }
+  }
+  s.x = clamp(s.x, unit * .25, VW - unit * .25); s.y = clamp(s.y, 40 + R * 2, H - 10);
+  s.swim += ((s.state === "jet" ? 1 : 0) - s.swim) * Math.min(1, dt * 2.2);
+  // Tarnung: wer lange still sitzt, nimmt die Farbe der Steine an
+  s.camo = clamp(s.camo + (s.state === "sit" && s.t < 9 && !s.food ? dt * .12 : -dt * .5), 0, 1);
+  if ((s.blink -= dt) < -.18) s.blink = rnd(2, 6);
+  // Futter in Reichweite: ein Arm greift danach
+  if (!s.food && s.state !== "jet" && satiety < .98) s.food = food.find(f => Math.hypot(f.x - s.x, f.y - s.y) < unit * .6) || null;
+  if (s.food && !food.includes(s.food)) s.food = null;
+  if (s.food) { s.aim = { x: s.food.x, y: s.food.y }; s.reach = Math.min(1, s.reach + dt * 1.1); }
+  else s.reach = Math.max(0, s.reach - dt * .9);
+  if (s.food && s.reach > .97) { food.splice(food.indexOf(s.food), 1); s.food = null; satiety = Math.min(1, satiety + .06); blub(rnd(120, 170), .25); save(); }
+  for (const p of ink) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= Math.exp(-dt * 1.4); p.vy *= Math.exp(-dt * 1.4); }
+  ink = ink.filter(p => p.age < 2.6);
+}
+// ein Arm als glatte Kurve: Richtung ändert sich entlang der Länge, liegt auf Steinen und Kies auf
+function armPath(a, k, time) {
+  const s = a.s, unit = lenOf(a), R = unit * .14, side = k < 4 ? -1 : 1, i = k % 4;
+  const N = 22, len = unit * (.5 + .08 * Math.sin(k * 2.1)), seg = len / N;
+  const start = [-.25, .15, .6, 1.15][i], curl = [2.6, 1.9, -1.6, -1.1][i];
+  let x = s.x + side * R * (.75 - i * .2), y = s.y + R * (.15 + i * .08);
+  const pts = [{ x, y }], trail = Math.atan2(-s.vy, -s.vx || .001), crawling = s.state === "crawl" ? 1 : 0;
+  const gripping = s.food && s.aim && (s.aim.x < s.x ? -1 : 1) === side && i === 1;
+  for (let n = 1; n <= N; n++) {
+    const f = n / N;
+    const th = start + (1.35 - start) * ease(Math.min(1, f * 1.8)) * .85 - curl * f * f * f + Math.sin(time * (.7 + crawling * 1.4) + k * 1.7 - f * 4) * (.22 + crawling * .25) * f;
+    let ux = side * Math.cos(th), uy = Math.sin(th);
+    if (s.swim > .01) {
+      const t2 = trail + (k - 3.5) * .11 * (1 - f * .5) + Math.sin(time * 3 - f * 5 + k) * .25 * f;
+      ux = lerp(ux, Math.cos(t2), s.swim); uy = lerp(uy, Math.sin(t2), s.swim);
+    }
+    const l = Math.hypot(ux, uy) || 1, lastY = y;
+    x += ux / l * seg; y += uy / l * seg;
+    const floor = surfaceY(x) - R * .12;
+    if (y > floor && s.swim < .5) {       // aufliegen: an der Oberfläche entlang weiterkriechen, über Kanten hinab
+      x += side * seg * .8 * clamp(1 - Math.abs(ux / l), 0, 1) * (1 - f * f);
+      y = Math.min(surfaceY(x) - R * .12, lastY + seg);
+    }
+    let px = x, py = y;
+    if (i === 1 && s.reach > 0 && s.aim && (s.aim.x < s.x ? -1 : 1) === side) {
+      const w = ease(s.reach) * f * f * (gripping ? 1 : .8);
+      px = lerp(x, lerp(pts[0].x, s.aim.x, f), w); py = lerp(y, lerp(pts[0].y, s.aim.y, f), w);
+    }
+    pts.push({ x: px, y: py });
+  }
+  return pts;
+}
+function drawOcto(a, time) {
+  const s = a.s, unit = lenOf(a), R = unit * .14, ch = fineH(), cw = ch * .62;
+  const [skin, light, pale] = a.tones[Math.round(s.camo * 4)], dark = shade(skin, .6);
+  const cells = new Map(), set = (x, y, g, col, rank) => {
+    const gx = Math.round(x / cw), gy = Math.round(y / ch), key = (gx + 500) * 4000 + gy + 500, old = cells.get(key);
+    if (!old || old[4] < rank) cells.set(key, [gx, gy, g, col, rank]);
+  };
+  // Arme: hinten dunkler, unten Saugnäpfe
+  for (let k = 0; k < 8; k++) {
+    const pts = armPath(a, k, time), back = k % 4 < 2, side = k < 4 ? -1 : 1;
+    for (let n = 1; n < pts.length; n++) {
+      const p = pts[n - 1], q = pts[n], f = n / (pts.length - 1), dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
+      const w = R * .29 * Math.pow(1 - f, .8) + cw * .32;
+      let nx = -dy / d, ny = dx / d; if (ny < 0 || (Math.abs(ny) < .2 && nx * side > 0)) nx = -nx, ny = -ny;   // n zeigt nach unten
+      for (let j = 0; j < d; j += ch * .5) for (let o = -w; o <= w + .1; o += ch * .55) {
+        const e = o / w, x = p.x + dx * j / d + nx * o, y = p.y + dy * j / d + ny * o;
+        let g = f > .88 ? "~" : e > .45 ? (Math.floor(n * 1.0) & 1 ? "o" : ".") : e < -.5 ? "#" : (n + Math.round(o / cw)) & 1 ? "(" : "{";
+        let col = e > .45 && f <= .88 ? pale : e < -.5 ? light : skin;
+        if (back) col = e > .45 ? shade(pale, .6) : dark;
+        set(x, y, g, col, (back ? 0 : 100) + 50 - f * 40 - Math.abs(e) * 2);
+      }
+    }
+  }
+  // Mantel: sitzt er, steht er aufrecht; schwimmt er, zeigt er voraus
+  const lean = clamp(s.vx / unit * .8, -.4, .4) + Math.sin(time * .6) * .06;
+  const up = -Math.PI / 2 + lean, ang = Math.atan2(lerp(Math.sin(up), s.vy || -.001, s.swim), lerp(Math.cos(up), s.vx || .001, s.swim));
+  const ax = Math.cos(ang), ay = Math.sin(ang), breathe = 1 + Math.sin(time * (s.state === "jet" ? 8 : 1.8)) * .045;
+  const cx = s.x + ax * R * .75, cy = s.y + ay * R * .75, A = R * 1.35, B = R * 1.02 * breathe;
+  for (let y = -A - B; y <= A + B; y += ch) for (let x = -A - B; x <= A + B; x += cw) {
+    const al = x * ax + y * ay, ac = -x * ay + y * ax;
+    const wide = B * (al > 0 ? 1 + .12 * al / A : 1 + .18 * al / A), r = Math.hypot(al / A, ac / wide);
+    if (r > 1) continue;
+    const nx = x / A, ny = y / A, lit = clamp(.55 - ny * .5 - nx * .3 + Math.sqrt(1 - r * r) * .2, 0, 1);
+    const spot = noise((al / R) * 3, (ac / R) * 3, 0, a.def.seed) > .68;
+    const g = r > .86 ? (Math.abs(x) < B * .5 ? (y < 0 ? "-" : "_") : x < 0 ? "(" : ")") : spot ? "@" : lit > .75 ? "%" : lit > .55 ? "#" : lit > .35 ? "=" : ":";
+    set(cx + x, cy + y, g, spot ? pale : lit > .68 ? light : lit > .3 ? skin : dark, 200);
+  }
+  // Augen mit waagerechter Pupille
+  const look = clamp(((s.food ? s.food.x : s.tx) - s.x) / unit, -1, 1) * R * .08;
+  for (const side of [-1, 1]) {
+    const ex = s.x + side * R * .55 + ax * R * .2, ey = s.y + ay * R * .2 - R * .02, er = R * .31;
+    for (let y = -er; y <= er; y += ch * .8) for (let x = -er; x <= er; x += cw * .8) {
+      const r = Math.hypot(x, y) / er; if (r > 1.05) continue;
+      const pupil = Math.abs(y) < er * .24 && Math.abs(x - look) < er * .62;
+      const g = s.blink < 0 ? (Math.abs(y) < ch * .5 ? "-" : "=") : pupil ? "=" : r > .72 ? "O" : "0";
+      set(ex + x, ey + y, g, s.blink < 0 ? light : pupil ? "#10162a" : r > .72 ? pale : "#ffe27a", pupil ? 400 : 300);
+    }
+  }
+  for (const p of ink) fineGlyph(p.age < .9 ? "@" : p.age < 1.7 ? "%" : ":", "#4a3a78", p.x, p.y, clamp(1 - p.age / 2.6, 0, 1), ch * (1 + p.age * .5));
+  for (const [gx, gy] of cells.values()) lx.clearRect((gx * cw - cw / 2) * DPR, (gy * ch - ch / 2) * DPR, cw * DPR, ch * DPR);
+  for (const [gx, gy, g, col] of cells.values()) fineGlyph(g, col, gx * cw, gy * ch, 1, ch);
+  lx.globalAlpha = 1;
 }
 
 /* ---------- Qualle ---------- */
@@ -703,19 +813,20 @@ function roots(s, unit) {
   return [...Array.from({ length: THREADS }, (_, k) => { const u = (k + .5) / THREADS * Math.PI * 2; return { ...bellPoint(s, unit, u, 1), arm: false, k }; }),
     ...Array.from({ length: ARMS }, (_, k) => { const u = k / ARMS * Math.PI * 2 + .6; return { ...bellPoint(s, unit, u, .22), arm: true, k }; })];
 }
-// Fäden ziehen dem Schirm träge nach
+// Fäden gleiten dem Schirm weich hinterher: kein Schwung, kein Peitschen
 function trail(a, dt) {
   const s = a.s, unit = lenOf(a), r = roots(s, unit), t = performance.now() / 1000;
   if (!a.chains || Math.hypot(a.chains[0][0].x - r[0].x, a.chains[0][0].y - r[0].y) > unit * .5)
-    a.chains = r.map(p => Array.from({ length: p.arm ? 11 : 16 }, (_, i) => ({ x: p.x, y: p.y + i * unit * (p.arm ? .034 : .042), px: p.x, py: p.y + i * unit * (p.arm ? .034 : .042) })));
+    a.chains = r.map(p => Array.from({ length: p.arm ? 11 : 16 }, (_, i) => ({ x: p.x, y: p.y + i * unit * (p.arm ? .034 : .042) })));
   a.chains.forEach((chain, n) => {
     const root = r[n], seg = unit * (root.arm ? .034 : .042) * (root.arm ? 1 : .8 + .35 * Math.sin(n * 2.7));
     Object.assign(chain[0], { x: root.x, y: root.y }); chain.z = root.z; chain.arm = root.arm;
     for (let i = 1; i < chain.length; i++) {
-      const q = chain[i], prev = chain[i - 1], vx = (q.x - q.px) * .9, vy = (q.y - q.py) * .9;
-      q.px = q.x; q.py = q.y;
-      q.x += vx + Math.sin(t * 1.1 - i * .42 + n * 1.3) * unit * .03 * dt + (root.x - s.x) * .1 * dt;
-      q.y += vy + unit * .12 * dt;
+      const q = chain[i], prev = chain[i - 1], f = i / chain.length;
+      const lean = Math.sin(t * .55 - i * .22 + n * .7) * .2 * f + clamp((root.x - s.x) / unit, -.3, .3) * (1 - f) * .8;
+      const k = 1 - Math.exp(-dt * (5 - 3.4 * f));       // unten träger als oben
+      q.x += (prev.x + Math.sin(lean) * seg - q.x) * k;
+      q.y += (prev.y + Math.cos(lean) * seg - q.y) * k;
       const dx = q.x - prev.x, dy = q.y - prev.y, d = Math.hypot(dx, dy) || 1;
       q.x = prev.x + dx / d * seg; q.y = prev.y + dy / d * seg;
     }
@@ -723,7 +834,7 @@ function trail(a, dt) {
 }
 function pulse(a, dt) {
   const s = a.s, m = MOODS[a.def.mood], unit = lenOf(a);
-  s.phase += dt * (1.25 + m.speed[1] * 3.5 + s.kick * 4);
+  s.phase += dt * (1 + m.speed[1] * 2.8 + s.kick * 4);
   const p = (s.phase / (Math.PI * 2)) % 1, push = p < .32 ? Math.sin(p / .32 * Math.PI) : 0;   // Schub beim Zusammenziehen
   if (Math.hypot(s.tx - s.x, s.ty - s.y) < unit * .25 || Math.random() < dt * .04) { s.tx = rnd(unit * .3, VW - unit * .3); s.ty = rnd(VH * .15, VH * .55); }
   s.vx += clamp(s.tx - s.x, -unit, unit) * .05 * dt;
@@ -742,15 +853,7 @@ function drawJelly(a, time) {
   const s = a.s, unit = lenOf(a), [rim, inner, thread] = a.cols;
   if (!a.chains) trail(a, .016);
   const ch = Math.round(Math.max(5, CH * .66) * DPR) / DPR, cw = ch * .62;
-  const fine = (g, col, x, y, alpha) => {          // feinere Zeichen als bei den Fischen: mehr Tiefe
-    const key = g + col + "q"; let img = atlas.get(key);
-    if (!img) {
-      img = document.createElement("canvas"); img.width = img.height = Math.ceil(ch * DPR * 2);
-      const c = img.getContext("2d"); c.font = `bold ${ch * DPR * 1.3}px CG, monospace`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = col;
-      c.fillText(g, img.width / 2, img.height / 2); atlas.set(key, img);
-    }
-    lx.globalAlpha = alpha; lx.drawImage(img, Math.round(x * DPR - img.width / 2), Math.round(y * DPR - img.height / 2));
-  };
+  const fine = (g, col, x, y, alpha) => fineGlyph(g, col, x, y, alpha, ch);   // feiner als bei den Fischen: mehr Tiefe
   const strand = chain => {
     const front = .55 + .45 * clamp((chain.z + 1) / 2, 0, 1);
     for (let i = 1; i < chain.length; i++) {
@@ -759,7 +862,7 @@ function drawJelly(a, time) {
       for (let k = 0; k < steps; k++) {
         const x = p.x + dx * k / steps, y = p.y + dy * k / steps;
         if (chain.arm) {                            // Mundarme: gekräuselte Bänder
-          const w = (1 - f * .7) * cw * 1.7, sw = Math.sin(i * 1.3 - time * 2.2 + chain.z * 3);
+          const w = (1 - f * .7) * cw * 1.5, sw = Math.sin(i * .8 - time * .9 + chain.z * 3);
           fine((i + k) & 1 ? "{" : "}", inner, x + sw * w, y, (1 - f * .65) * .9);
           fine("~", rim, x - sw * w * .55, y, (1 - f * .65) * .6);
         } else {
@@ -808,6 +911,10 @@ function shade(hex, f) {
   const n = parseInt(hex.slice(1), 16);
   return "#" + [16, 8, 0].map(s => Math.min(255, Math.round(((n >> s) & 255) * f)).toString(16).padStart(2, "0")).join("");
 }
+function mix(a, b, t) {
+  const p = parseInt(a.slice(1), 16), q = parseInt(b.slice(1), 16);
+  return "#" + [16, 8, 0].map(s => Math.round(lerp((p >> s) & 255, (q >> s) & 255, t)).toString(16).padStart(2, "0")).join("");
+}
 // weiches 3D-Rauschen für die Flecken
 function noise(x, y, z, seed) {
   const hash = (i, j, k) => { const v = Math.sin(i * 127.1 + j * 311.7 + k * 74.7 + seed * 13.37) * 43758.5453; return v - Math.floor(v); };
@@ -838,15 +945,23 @@ function typical(kind, p) {
   if (kind === "piranha") return fin ? (p.y < 0 ? 2 : p.v > .75 ? 2 : 0) : p.y < -.07 + p.x * .06 && p.x > -.35 ? 2 : p.y > .14 ? 0 : 1;
   if (kind === "kampf") return fin ? (p.v > .72 ? 2 : p.v > .34 ? 1 : 0) : p.x < -.15 ? 1 : 0;
   if (kind === "schleier") return fin ? (p.v > .55 ? 2 : p.v > .2 ? 1 : 0) : p.y < -.14 ? 2 : p.y > .12 ? 1 : 0;
+  if (kind === "skalar") {                                            // senkrechte Streifen
+    const q = p.x + p.y * p.y * .12, d = Math.min(Math.abs(q - .62), Math.abs(q - .2), Math.abs(q + .24) * .9);
+    return d < .065 ? 2 : (fin ? p.v > .55 : p.y > .2) ? 1 : 0;
+  }
   return fin ? (p.v > .5 ? 2 : 1) : p.y > .1 ? 2 : p.y > -.08 ? 1 : 0;
 }
 function paint(a) {
   const def = a.def, { pal, neon, natur } = palette(def), n = pal.length;
-  if (a.kind === "guppy") { a.look = { pal, natur }; a.sprites = null; return; }
+  if (a.kind === "oktopus") {
+    const base = natur ? SPECIES.oktopus.nat : [pal[0], shade(pal[1 % pal.length], 1.15), shade(pal[2 % pal.length], 1.3)];
+    a.tones = [0, 1, 2, 3, 4].map(i => base.map(c => mix(c, "#66759a", i * .17)));   // Stufen der Tarnung
+    return;
+  }
   if (a.kind === "qualle") {
     a.cols = [shade(pal[0], 1.15), pal[1 % pal.length], pal[2 % pal.length]].map(c => shade(c, 1)); return;
   }
-  a.solid = a.kind === "clown" && natur && def.pattern === "verlauf" ? 1 : -1;
+  a.solid = natur && def.pattern === "verlauf" ? { clown: 1, skalar: 2 }[a.kind] ?? -1 : -1;
   a.pal = pal.map(c => [.42, .65, .88, 1.12].map(f => shade(c, f)));
   a.ci = new Uint8Array(a.model.length);
   a.model.forEach((p, i) => {
@@ -960,10 +1075,11 @@ function draw(time) {
   }
   for (const b of bubbles) put(lx, b.r < 4 ? "°" : b.r < 7 ? "o" : ".", TINT.water, b.x, b.y);
   for (const a of actors) if (a.kind === "qualle") drawJelly(a, time);
+  for (const a of actors) if (a.kind === "oktopus") drawOcto(a, time);
   const order = actors.filter(a => hasModel(a.kind)).sort((a, b) => lenOf(a) * a.s.depth - lenOf(b) * b.s.depth);   // kleine hinten
   for (const a of order) { use(a); drawFish(time); }
   L = baseL;
-  for (const a of actors) if (a.kind === "guppy") drawSwarm(a);
+
   const picked = !menu.hidden && menuMode === "fish" && actors.find(a => a.def === cfg.fishes[card]);
   if (picked) put(lx, "v", "#ffffff", picked.s.x, picked.s.y - lenOf(picked) * .4);
   if (cfg.weich) {   // nur Schwanz- und Rückenflosse leicht weichzeichnen
@@ -1114,7 +1230,7 @@ for (const ev of ["pointerup", "keydown"]) addEventListener(ev, () => { if (cfg.
 
 /* ---------- Builder ---------- */
 const bar = document.getElementById("build");
-const TOOLS = [["tang", "{} tang"], ["gras", "/| gras"], ["blatt", "<> blatt"], ["kies", "o0 kies"], ["weg", "✕ löschen"]];
+const TOOLS = [["tang", "{} tang"], ["gras", "/| gras"], ["blatt", "<> blatt"], ["stein", "/^\\ brocken"], ["schaedel", "(oo) schädel"], ["kies", "o0 kies"], ["weg", "✕ löschen"]];
 let building = false, tool = "tang", front = false, selected = null, drag = null, history = [], bedDirty = false;
 const snapshot = () => JSON.stringify(layouts);
 function renderBar() {
@@ -1148,12 +1264,12 @@ bar.addEventListener("click", e => {
 function hitPlant(x, y) {
   let best = -1, bd = 20;
   layout().plants.forEach((p, i) => {
-    const px = p.x * W, base = floorY(px) + 8, d = Math.abs(px - x);
+    const px = p.x * W, base = floorY(px) + 8, d = Math.max(0, Math.abs(px - x) - (DECOR[p.type] ? decorH(p) * DECOR[p.type] * .8 : 0));
     if (d < bd && y > base - p.h * plantRef() - 24 && y < base + 30) best = i, bd = d;
   });
   return best;
 }
-const heightAt = (x, y) => clamp((floorY(x) + 8 - y) / plantRef(), .06, .7);
+const heightAt = (x, y, type) => clamp((floorY(x) + 8 - y) / plantRef(), .06, DECOR[type] ? .26 : .7);
 function paintGravel(x, y) {
   const g = ownLayout().gravel, want = clamp(H - y, 8, H * .35), c = x / W * (COLS - 1);
   for (let i = 0; i < COLS; i++) {
@@ -1175,7 +1291,7 @@ function buildDown(x, y) {
     const l = ownLayout();
     if (i < 0) {
       if (l.plants.length >= 24) return;           // Leistung schonen
-      i = l.plants.push({ x: clamp(x / W, .01, .99), h: heightAt(x, y), type: tool, front }) - 1;
+      i = l.plants.push({ x: clamp(x / W, .01, .99), h: heightAt(x, y, tool), type: tool, front }) - 1;
       drag = { x, y, moved: true };
     } else { drag = { x, y, moved: false }; front = !!l.plants[i].front; }
     selected = i;
@@ -1191,7 +1307,7 @@ function buildMove(x, y) {
   } else if (tool === "weg") erase(x, y);
   else if (selected !== null && (drag.moved ||= Math.hypot(x - drag.x, y - drag.y) > 8)) {
     const p = ownLayout().plants[selected];
-    p.x = clamp(x / W, .01, .99); p.h = heightAt(x, y);
+    p.x = clamp(x / W, .01, .99); p.h = heightAt(x, y, p.type);
   }
 }
 function buildEnd() { if (drag) { drag = null; saveLayouts(); renderBar(); } }
@@ -1211,9 +1327,8 @@ function fishCard(f, i) {
     f.custom.slice(0, f.count).map((c, n) => `<input type="color" data-fc="${i}" data-c="${n}" value="${c}" aria-label="Farbe ${n + 1}">`).join(""),
     [1, 2, 3].map(n => `<button type="button" data-f="count" data-i="${i}" data-v="${n}" aria-pressed="${f.count === n}">${n}</button>`).join(""));
   const solid = hasModel(f.species);
-  const count = f.species !== "guppy" ? "" : `<h2>anzahl <span data-num="${i}">${f.n}</span></h2><input type="range" min="3" max="24" value="${f.n}" data-n="${i}" aria-label="Anzahl Guppys">`;
   return `<section class="card">` + btns("im becken", "on", onoff) + full +
-    btns("art", "species", Object.entries(SPECIES).map(([k, s]) => [k, s.name])) + count +
+    btns("art", "species", Object.entries(SPECIES).map(([k, s]) => [k, s.name])) +
     `<h2>größe <span data-pct="${i}">${Math.round(f.size * 100)} %</span></h2><input type="range" min="50" max="115" step="5" value="${Math.round(f.size * 100)}" data-size="${i}" aria-label="Größe">` +
     btns("temperament", "mood", Object.keys(MOODS).map(k => [k])) +
     btns("farbschema", "scheme", ["natur", ...Object.keys(SCHEMES), "eigene"].map(k => [k])) + custom +
@@ -1293,21 +1408,16 @@ menu.addEventListener("click", e => {
   const { k, f, v, i, act } = b.dataset;
   const value = v === "true" ? true : v === "false" ? false : isNaN(v) ? v : +v;
   if (act === "dice") cfg.fishes[i].seed++;
-  else if (act === "add") addFish(b.dataset.species);
+  else if (act === "add") { addFish(b.dataset.species); if (b.dataset.species === "oktopus") ensureDecor(); }
   else if (act === "remove") cfg.fishes.splice(+i, 1);
   else if (act === "reset") { cfg = cleanCfg(null); keepAwake(); }
-  else if (f) cfg.fishes[i][f] = value;
+  else if (f) { cfg.fishes[i][f] = value; if (value === "oktopus") ensureDecor(); }
   else if (k) { cfg[k] = value; if (k === "wach") keepAwake(); }
   changed(); audioSync();
   if (f === "mood") each(() => setState("cruise"));
 });
 menu.addEventListener("input", e => {
-  const { list, c: index, size, fc, n } = e.target.dataset;
-  if (n !== undefined) {
-    cfg.fishes[n].n = +e.target.value;
-    menu.querySelector(`[data-num="${n}"]`).textContent = e.target.value;
-    store(); return syncActors();
-  }
+  const { list, c: index, size, fc } = e.target.dataset;
   if (e.target.dataset.blubbern !== undefined) {
     cfg.blubbern = +e.target.value;
     menu.querySelector("[data-blub]").textContent = blubLabel(cfg.blubbern);
@@ -1333,15 +1443,13 @@ cv.addEventListener("pointerdown", e => {
   if (!menu.hidden) return toggleMenu(false);
   const x = e.offsetX, y = e.offsetY;
   ripples.push({ x, y, age: 0 });
-  const inside = a => a.kind === "guppy" ? a.members.some(g => Math.hypot(x - g.x, y - g.y) < Math.max(22, guppyLen(a) * .6))
+  const inside = a => a.kind === "oktopus" ? Math.hypot(x - a.s.x, y - a.s.y) < lenOf(a) * .3
     : Math.hypot((x - a.s.x) / (lenOf(a) * (a.kind === "qualle" ? .3 : .42)), (y - a.s.y) / (lenOf(a) * (a.kind === "qualle" ? .3 : .22))) < 1;
   const hit = [...actors].reverse().find(inside);
   if (hit) {
     // angetippt: Fluchtsprung
-    if (hit.kind === "guppy") for (const g of hit.members) {
-      const d = Math.hypot(g.x - x, g.y - y) || 1, v = lenOf(hit) * 2;
-      g.vx = (g.x - x) / d * v; g.vy = (g.y - y) / d * v * .6; g.scare = rnd(.5, 1.1);
-    } else if (hit.kind === "qualle") {
+    if (hit.kind === "oktopus") {
+      startle(hit, x);    } else if (hit.kind === "qualle") {
       const s = hit.s; s.kick = 1.2; s.tx = s.x < W / 2 ? W * .75 : W * .25; s.ty = H * .2; s.vy -= lenOf(hit) * .25;
     } else {
       use(hit);
@@ -1351,7 +1459,7 @@ cv.addEventListener("pointerdown", e => {
       fish.speed = L * 1.2;
       L = baseL;
     }
-    burst(hit.s.x, hit.s.y, hit.kind === "guppy" ? 10 : 26, lenOf(hit) * .9);
+    burst(hit.s.x, hit.s.y, hit.kind === "oktopus" ? 8 : 26, lenOf(hit) * .9);
     for (let i = 0; i < 9; i++) blub(rnd(300, 900), rnd(.08, .18), i * rnd(.025, .06));
     return;
   }

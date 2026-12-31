@@ -1,4 +1,4 @@
-const CACHE = "cyber-gotchi-v0-12";
+const CACHE = "cyber-gotchi-v0-13";
 const FILES = ["./", "index.html", "font.woff2", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(caches.keys()
