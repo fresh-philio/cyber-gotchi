@@ -93,7 +93,7 @@ const SPECIES = {
     tail: forked(-.5, .5, .07, .36), dorsal: { a: -.14, b: .3, h: .24, sweep: .14 }, anal: { a: -.28, b: .02, h: .13, sweep: .11 }, eye: [.62, .065, .07], pec: 1 },
   schleier: { name: "schleierschwanz", scale: 1, speed: .7, wave: .85, flow: 2.2, nat: ["#ff8a1f", "#ff5a2a", "#fff1dc"],
     prof: [[-.4,.09,.09,.05],[-.25,.2,.19,.11],[0,.33,.31,.19],[.25,.38,.35,.21],[.5,.31,.28,.18],[.7,.2,.19,.12],[.84,.09,.09,.06],[.89,.02,.02,.02]],
-    tail: { x0: -.38, len: s => .8 * (.75 + .25 * Math.abs(s) + .1 * Math.sin(s * 7)), y: (s, t) => s * (.07 + t * .4) - t * t * .34, split: .16 },
+    tail: { x0: -.38, len: s => 1.05 * (.72 + .28 * Math.abs(s) + .13 * Math.sin(s * 8)), y: (s, t) => s * (.07 + t * .5) - t * t * .12, split: .2, veil: true },
     dorsal: { a: -.22, b: .3, h: .4, sweep: .5 }, anal: { a: -.3, b: .08, h: .36, sweep: .5 }, eye: [.62, .09, .085], pec: 1.4 },
   kampf: { name: "kampffisch", scale: .9, speed: .8, wave: .9, flow: 1.9, nat: ["#2f7bff", "#8a4cff", "#ff2f6d"],
     prof: [[-.42,.09,.09,.04],[-.2,.13,.12,.07],[.1,.18,.17,.1],[.4,.2,.19,.11],[.65,.15,.15,.09],[.82,.09,.07,.05],[.9,.02,.02,.02]],
@@ -546,7 +546,7 @@ function think(dt) {
   // beim Fressen darf er näher an Glas und Boden
   const eating = fish.state === "eat", low = eating || fish.state === "forage";
   const tall = Math.abs(Math.sin(fish.pitch));
-  const mx = eating ? L * .28 : Math.min(L * .55, VW * .34), top = Math.min(L * lerp(eating ? .14 : .28, .48, tall), VH * .3);
+  const mx = eating ? L * .28 : Math.min(L * (SPECIES[me.kind].tail.veil ? .72 : .55), VW * .34), top = Math.min(L * lerp(eating ? .14 : .28, .48, tall), VH * .3);
   const bottom = Math.min(VH, floorY(fish.x) + (low ? 8 : -6)) - L * lerp(eating ? .1 : .22, .44, tall);
   fish.x += (clamp(fish.x, mx, VW - mx) - fish.x) * Math.min(1, dt * 4);
   fish.y += (clamp(fish.y, top, Math.max(top, bottom)) - fish.y) * Math.min(1, dt * 4);
@@ -601,7 +601,7 @@ function swim(a, dt) {
     fx += Math.sin(g.phase * .37 + g.own * 20) * unit * .25; fy += Math.cos(g.phase * .29 + g.own * 11) * unit * .2;   // jeder für sich
     for (const o of list) {
       if (o === g) continue;
-      const dx = g.x - o.x, dy = (g.y - o.y) * 1.8, d = Math.hypot(dx, dy) || 1, min = CW * 11;
+      const dx = g.x - o.x, dy = (g.y - o.y) * 1.8, d = Math.hypot(dx, dy) || 1, min = guppyLen(a) * 1.05;
       if (d < min) { fx += dx / d * (min - d) * 5; fy += dy / d * (min - d) * 3; }
     }
     let speed = unit * (m.speed[0] + m.speed[1]) * .6 * g.own;
@@ -609,7 +609,7 @@ function swim(a, dt) {
     if (satiety < .98) for (const f of food) { const d = Math.hypot(f.x - g.x, f.y - g.y); if (d < bd) bd = d, best = f; }
     if (best) {
       fx = (best.x - g.x) * 4; fy = (best.y - g.y) * 4; speed *= 1.5;
-      if (bd < CW * 4) { food.splice(food.indexOf(best), 1); blub(rnd(400, 600), .08); satiety = Math.min(1, satiety + .03); save(); }
+      if (bd < guppyLen(a) * .4) { food.splice(food.indexOf(best), 1); blub(rnd(400, 600), .08); satiety = Math.min(1, satiety + .03); save(); }
     }
     if ((g.scare -= dt) > 0) speed = unit * 2;
     g.vx += fx * dt; g.vy += fy * dt;
@@ -617,78 +617,190 @@ function swim(a, dt) {
     g.vx *= to / v; g.vy *= to / v;
     g.vy *= Math.exp(-dt * .7);   // Fische schwimmen eher waagerecht
     g.x += g.vx * dt; g.y += g.vy * dt;
-    if (g.x < CW * 6) g.vx += unit * 2 * dt; if (g.x > VW - CW * 6) g.vx -= unit * 2 * dt;
-    g.x = clamp(g.x, CW * 3, VW - CW * 3); g.y = clamp(g.y, top, Math.max(top, bottom(g.x)));
+    const edge = guppyLen(a) * .6;
+    if (g.x < edge * 2) g.vx += unit * 2 * dt; if (g.x > VW - edge * 2) g.vx -= unit * 2 * dt;
+    g.x = clamp(g.x, edge, VW - edge); g.y = clamp(g.y, top, Math.max(top, bottom(g.x)));
     if (Math.abs(g.vx) > unit * .03) g.dir = g.vx > 0 ? 1 : -1;
-    g.phase += dt * (4 + to / unit * 22);
+    g.turn = (g.turn ?? g.dir) + clamp(g.dir - (g.turn ?? g.dir), -dt * 7, dt * 7);   // weich wenden
+    g.phase += dt * (5 + to / unit * 18);
   }
 }
-// drei Zeilen, Blick nach rechts; gespiegelt wird beim Zeichnen
-const GUPPY = [["\\\\ __   ", "}}}=((°>", "//  '   "], [" \\\\__   ", " }}=((°>", " // '   "]];
-const GUPPY_SMALL = [["><(°>"], [">-(°>"]];
+// Guppys werden einmal als kleine ASCII-Bilder gemalt (Körper, Zeichnung, Fächerschwanz) und dann nur bewegt
+const guppyLen = a => lenOf(a) * .52;
+const GUPPY_NAT = [["#bfe8ff", "#3dfff0", "#ff7a2f"], ["#9fd8ff", "#ffe23f", "#ff3fd4"], ["#d0fff0", "#4f9dff", "#ff3b4a"],
+  ["#e6dcff", "#ff9a3c", "#9a6cff"], ["#bfffd8", "#ff5ad1", "#4dff9a"]];
+const FRAMES = 10;
+function guppySprite(len, [skin, mark, fan], phase, seed) {
+  const ch = Math.max(4.5, len / 17), cw = ch * .62, unit = len / 2;
+  const cols = Math.ceil(2.15 * unit / cw), rows = Math.ceil(1.35 * unit / ch) | 1;
+  const c = document.createElement("canvas"); c.width = Math.ceil(cols * cw * DPR); c.height = Math.ceil(rows * ch * DPR);
+  const x2 = c.getContext("2d");
+  x2.font = `bold ${ch * DPR * 1.25}px CG, monospace`; x2.textAlign = "center"; x2.textBaseline = "middle";
+  const hash = (i, j) => { const v = Math.sin(i * 12.9898 + j * 78.233 + seed * 37.7) * 43758.5453; return v - Math.floor(v); };
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+    const x = ((i + .5) * cw - cols * cw / 2) / unit; let y = -((j + .5) * ch - rows * ch / 2) / unit;
+    const back = clamp((.3 - x) / 1.3, 0, 1);
+    y -= Math.sin(phase + x * 3.2) * .17 * back * back;                       // Schwanzschlag
+    let g = null, col, alpha = 1;
+    const bx = (x + .12) / 1.14;                                              // 0 = Schwanzstiel, 1 = Schnauze
+    const half = bx >= 0 && bx <= 1 ? .085 + .23 * Math.pow(Math.sin(Math.PI * Math.pow(bx, 1.25) * .93), 1.2) : 0;
+    const t = (-.1 - x) / .92, spread = t > 0 ? .08 + .52 * Math.pow(t, .75) : 0, q = spread ? y / spread : 0;
+    const eye = Math.hypot(x - .68, y - .05);
+    if (eye < .06) { g = "@"; col = "#06121f"; }
+    else if (eye < .12) { g = "0"; col = "#fff6a8"; }
+    else if (Math.abs(y) <= half) {
+      const r = y / half;
+      g = bx > .9 ? ":" : r > .45 ? (i + j) & 1 ? "%" : "#" : r < -.45 ? "=" : (i + j) & 1 ? "(" : "{";
+      col = r > .45 ? shade(mark, .85) : x < .2 && r > -.45 ? mark : r < -.45 ? shade(skin, 1.15) : skin;
+      if (x < .06) col = mark;
+    } else if (t > 0 && t <= 1 - .2 * q * q && Math.abs(q) <= 1) {
+      g = t > .82 ? ":" : q > .3 ? "\\" : q < -.3 ? "/" : "=";
+      col = t < .25 ? mark : hash(Math.floor(i / 2), Math.floor(j / 2)) > .76 ? shade(mark, 1.2) : fan;
+      if (t > .45 && hash(i, j) > .9) { g = "o"; col = "#ffffff"; }
+      alpha = t > .82 ? .7 : 1;
+    } else if (x > -.05 && x < .42 && y > 0 && y < half + .3 * clamp((.42 - x) / .4, 0, 1)) { g = y > half + .14 ? "^" : "/"; col = fan; alpha = .85; }
+    else if (x > .16 && x < .42 && y < 0 && y > -half - .16 * (.42 - x) / .26) { g = "'"; col = mark; alpha = .8; }
+    if (!g) continue;
+    x2.globalAlpha = alpha; x2.fillStyle = col;
+    x2.fillText(g, (i + .5) * cw * DPR, (j + .5) * ch * DPR);
+  }
+  return c;
+}
+function makeSprites(a) {
+  const len = guppyLen(a), { pal, natur } = a.look, p = i => pal[i % pal.length];
+  const sets = natur ? GUPPY_NAT : [0, 1, 2].map(i => [shade(p(i), 1.3), p(i + 1), p(i + 2)]);
+  a.sprites = sets.map((s, v) => Array.from({ length: FRAMES }, (_, f) => guppySprite(len, s, f / FRAMES * Math.PI * 2, v + a.def.seed)));
+}
 function drawSwarm(a) {
-  const big = a.def.size >= .75, frames = big ? GUPPY : GUPPY_SMALL, scale = clamp(.55 + a.def.size * .6, .8, 1.25);
+  if (!a.sprites) makeSprites(a);
   a.members.forEach((g, i) => {
-    const rows = frames[Math.sin(g.phase) > 0 ? 0 : 1], width = Math.max(...rows.map(r => r.length));
-    const tilt = clamp(Math.atan2(g.vy, Math.abs(g.vx) + 1), -.6, .6), size = scale * (.85 + (g.own - .75) * .4);
-    lx.save(); lx.translate(g.x * DPR, g.y * DPR); lx.scale(g.dir * size, size); lx.rotate(tilt);
-    rows.forEach((row, r) => [...row].forEach((ch, c) => {
-      if (ch === " ") return;
-      const col = ch === "°" ? "#ffffff" : c < (big ? 4 : 2) || r !== (rows.length - 1) / 2 ? a.tails[i % a.tails.length] : a.body;
-      const img = glyph(ch, col);
-      const wag = c < 3 ? Math.sin(g.phase) * CH * .1 * (3 - c) : 0;
-      lx.drawImage(img, ((c - (width - 1) / 2) * CW) * DPR - img.width / 2, ((r - (rows.length - 1) / 2) * CH * .8 + wag) * DPR - img.height / 2);
-    }));
+    const frames = a.sprites[i % a.sprites.length];
+    const img = frames[((Math.floor(g.phase / (Math.PI * 2) * FRAMES) % FRAMES) + FRAMES) % FRAMES];
+    const size = .82 + (g.own - .75) * .7, turn = g.turn ?? g.dir;
+    lx.save(); lx.translate(g.x * DPR, g.y * DPR);
+    lx.scale((turn < 0 ? -1 : 1) * Math.max(.18, Math.abs(turn)) * size, size);
+    lx.rotate(clamp(Math.atan2(g.vy, Math.abs(g.vx) + 1), -.6, .6));
+    lx.drawImage(img, -img.width / 2, -img.height / 2);
+    lx.globalCompositeOperation = "lighter"; lx.globalAlpha = .28; lx.drawImage(img, -img.width / 2, -img.height / 2);   // Leuchten
     lx.restore();
   });
 }
 
 /* ---------- Qualle ---------- */
+const ease = t => t * t * (3 - 2 * t);
+function contraction(phase) { const p = (phase / (Math.PI * 2)) % 1; return p < .32 ? ease(p / .32) : 1 - ease((p - .32) / .68); }   // schnell zu, langsam auf
+// Punkt auf dem Schirm: u = rundherum, v = 0 Scheitel … 1 Rand
+function bellPoint(s, unit, u, v) {
+  const c = contraction(s.phase), R = unit * .28, rx = R * (1.12 - .3 * c), hb = R * (.74 + .24 * c);
+  const phi = v * Math.PI * .54, curl = v > .8 ? 1 - (v - .8) * c * .9 : 1;
+  const X = rx * Math.sin(phi) * Math.cos(u) * curl, Z = rx * Math.sin(phi) * Math.sin(u) * curl;
+  const Y = -hb * Math.cos(phi) + Z * .28 + (v > .93 ? Math.sin(u * 14 + s.phase) * R * .035 : 0);   // leicht von unten gesehen
+  const roll = s.roll || 0, cr = Math.cos(roll), sr = Math.sin(roll);
+  return { x: s.x + X * cr - Y * sr, y: s.y + X * sr + Y * cr, z: Z / rx, facing: Math.abs(Math.sin(phi) * Math.sin(u) + Math.cos(phi) * .25) };
+}
+const ARMS = 4, THREADS = 11;
+function roots(s, unit) {
+  return [...Array.from({ length: THREADS }, (_, k) => { const u = (k + .5) / THREADS * Math.PI * 2; return { ...bellPoint(s, unit, u, 1), arm: false, k }; }),
+    ...Array.from({ length: ARMS }, (_, k) => { const u = k / ARMS * Math.PI * 2 + .6; return { ...bellPoint(s, unit, u, .22), arm: true, k }; })];
+}
+// Fäden ziehen dem Schirm träge nach
+function trail(a, dt) {
+  const s = a.s, unit = lenOf(a), r = roots(s, unit), t = performance.now() / 1000;
+  if (!a.chains || Math.hypot(a.chains[0][0].x - r[0].x, a.chains[0][0].y - r[0].y) > unit * .5)
+    a.chains = r.map(p => Array.from({ length: p.arm ? 11 : 16 }, (_, i) => ({ x: p.x, y: p.y + i * unit * (p.arm ? .034 : .042), px: p.x, py: p.y + i * unit * (p.arm ? .034 : .042) })));
+  a.chains.forEach((chain, n) => {
+    const root = r[n], seg = unit * (root.arm ? .034 : .042) * (root.arm ? 1 : .8 + .35 * Math.sin(n * 2.7));
+    Object.assign(chain[0], { x: root.x, y: root.y }); chain.z = root.z; chain.arm = root.arm;
+    for (let i = 1; i < chain.length; i++) {
+      const q = chain[i], prev = chain[i - 1], vx = (q.x - q.px) * .9, vy = (q.y - q.py) * .9;
+      q.px = q.x; q.py = q.y;
+      q.x += vx + Math.sin(t * 1.1 - i * .42 + n * 1.3) * unit * .03 * dt + (root.x - s.x) * .1 * dt;
+      q.y += vy + unit * .12 * dt;
+      const dx = q.x - prev.x, dy = q.y - prev.y, d = Math.hypot(dx, dy) || 1;
+      q.x = prev.x + dx / d * seg; q.y = prev.y + dy / d * seg;
+    }
+  });
+}
 function pulse(a, dt) {
-  const s = a.s, m = MOODS[a.def.mood], unit = lenOf(a), old = Math.sin(s.phase);
-  s.phase += dt * (1.1 + m.speed[1] * 4 + s.kick * 5);
-  const push = Math.max(0, Math.cos(s.phase));   // nur beim Zusammenziehen gibt es Schub
-  if (Math.hypot(s.tx - s.x, s.ty - s.y) < unit * .25 || Math.random() < dt * .04) { s.tx = rnd(unit * .3, VW - unit * .3); s.ty = rnd(VH * .15, VH * .6); }
-  s.vx += clamp(s.tx - s.x, -unit, unit) * .06 * dt;
-  s.vy -= push * unit * (s.ty < s.y ? .2 : .07) * dt * (1 + s.kick * 3);
-  s.vy += unit * .045 * dt;                       // sinkt langsam
-  const drag = Math.exp(-dt * .7); s.vx *= drag; s.vy *= drag;
+  const s = a.s, m = MOODS[a.def.mood], unit = lenOf(a);
+  s.phase += dt * (1.25 + m.speed[1] * 3.5 + s.kick * 4);
+  const p = (s.phase / (Math.PI * 2)) % 1, push = p < .32 ? Math.sin(p / .32 * Math.PI) : 0;   // Schub beim Zusammenziehen
+  if (Math.hypot(s.tx - s.x, s.ty - s.y) < unit * .25 || Math.random() < dt * .04) { s.tx = rnd(unit * .3, VW - unit * .3); s.ty = rnd(VH * .15, VH * .55); }
+  s.vx += clamp(s.tx - s.x, -unit, unit) * .05 * dt;
+  s.vy -= push * unit * (s.ty < s.y ? .17 : .08) * dt * (1 + s.kick * 3);
+  s.vy += unit * .04 * dt;                        // sinkt langsam
+  const drag = Math.exp(-dt * .65); s.vx *= drag; s.vy *= drag;
   s.x += s.vx * dt; s.y += s.vy * dt;
   s.kick = Math.max(0, s.kick - dt);
-  s.x = clamp(s.x, unit * .25, VW - unit * .25);
-  s.y = clamp(s.y, unit * .25 + 30, Math.max(unit * .3 + 30, VH - unit * .55));
-  if (cfg.kies && s.y > floorY(s.x) - unit * .4) s.vy -= unit * .1 * dt;
+  s.roll = (s.roll || 0) + (clamp(s.vx / unit * 3.5, -.4, .4) + Math.sin(s.phase * .23) * .08 - (s.roll || 0)) * Math.min(1, dt * .8);
+  s.x = clamp(s.x, unit * .3, VW - unit * .3);
+  s.y = clamp(s.y, unit * .25 + 30, Math.max(unit * .3 + 30, VH - unit * .6));
+  if (cfg.kies && s.y > floorY(s.x) - unit * .45) s.vy -= unit * .1 * dt;
+  trail(a, dt);
 }
 function drawJelly(a, time) {
-  const s = a.s, unit = lenOf(a), c = Math.max(0, Math.sin(s.phase));   // 1 = zusammengezogen
-  const half = Math.max(4, Math.round(unit * .25 * (1 - c * .24) / CW)), tall = Math.max(3, Math.round(unit * .2 * (1 + c * .18) / CH));
-  const lean = clamp(s.vx / unit * 3, -.5, .5), [rim, fill, thread] = a.cols;
-  const at = (gx, gy, ch, col) => put(lx, ch, col, s.x + gx * CW + lean * -gy * CH * .5, s.y + gy * CH);
-  const width = gy => Math.round(half * Math.sqrt(1 - (gy / (tall + .5)) ** 2));
-  for (let gy = -tall; gy <= 0; gy++) {
-    const w = width(gy), inner = gy === -tall ? 0 : width(gy - 1);
-    lx.clearRect((s.x + (-w - .5) * CW + lean * -gy * CH * .5) * DPR, (s.y + (gy - .5) * CH) * DPR, (2 * w + 1) * CW * DPR, CH * DPR);
-    for (let gx = -w; gx <= w; gx++) {
-      const edge = Math.abs(gx) >= inner;
-      if (gy === -tall) at(gx, gy, Math.abs(gx) === w ? "." : "-", rim);
-      else if (edge) at(gx, gy, Math.abs(gx) === w ? (gx < 0 ? "(" : ")") : gx < 0 ? "/" : "\\", rim);
-      else if (gy === 0) at(gx, gy, (gx + Math.floor(time * 3)) & 1 ? "~" : "v", fill);
-      else if (Math.abs(Math.abs(gx) - half * .3) < 1.1 && Math.abs(gy + tall * .45) < 1) at(gx, gy, "o", thread);
-      else if ((gx * 3 + gy * 5) % 4 === 0) at(gx, gy, ":", a.dim);
+  const s = a.s, unit = lenOf(a), [rim, inner, thread] = a.cols;
+  if (!a.chains) trail(a, .016);
+  const ch = Math.round(Math.max(5, CH * .66) * DPR) / DPR, cw = ch * .62;
+  const fine = (g, col, x, y, alpha) => {          // feinere Zeichen als bei den Fischen: mehr Tiefe
+    const key = g + col + "q"; let img = atlas.get(key);
+    if (!img) {
+      img = document.createElement("canvas"); img.width = img.height = Math.ceil(ch * DPR * 2);
+      const c = img.getContext("2d"); c.font = `bold ${ch * DPR * 1.3}px CG, monospace`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = col;
+      c.fillText(g, img.width / 2, img.height / 2); atlas.set(key, img);
     }
-  }
-  const n = 4 + Math.min(3, half >> 3);
-  for (let k = 0; k < n; k++) {                        // feine Fäden
-    const u = k / (n - 1) * 2 - 1, len = Math.round(tall * (1.6 + .7 * Math.sin(k * 2.3 + 1)));
-    for (let j = 1; j <= len; j++) {
-      const wave = Math.sin(s.phase - j * .55 + k * 1.9), x = u * half * (.95 - c * .15) + wave * j * .22 - s.vx / unit * j * 4;
-      at(x, j, j > len * .7 ? (j & 1 ? "." : ":") : wave > .45 ? ")" : wave < -.45 ? "(" : "|", j > len * .5 ? a.dim : thread);
+    lx.globalAlpha = alpha; lx.drawImage(img, Math.round(x * DPR - img.width / 2), Math.round(y * DPR - img.height / 2));
+  };
+  const strand = chain => {
+    const front = .55 + .45 * clamp((chain.z + 1) / 2, 0, 1);
+    for (let i = 1; i < chain.length; i++) {
+      const p = chain[i - 1], q = chain[i], f = i / chain.length, dx = q.x - p.x, dy = q.y - p.y;
+      const steps = Math.max(1, Math.round(Math.hypot(dx, dy) / (ch * .85)));
+      for (let k = 0; k < steps; k++) {
+        const x = p.x + dx * k / steps, y = p.y + dy * k / steps;
+        if (chain.arm) {                            // Mundarme: gekräuselte Bänder
+          const w = (1 - f * .7) * cw * 1.7, sw = Math.sin(i * 1.3 - time * 2.2 + chain.z * 3);
+          fine((i + k) & 1 ? "{" : "}", inner, x + sw * w, y, (1 - f * .65) * .9);
+          fine("~", rim, x - sw * w * .55, y, (1 - f * .65) * .6);
+        } else {
+          const slope = dx / (Math.abs(dy) + .001);
+          fine(f > .8 ? "." : f > .62 ? ":" : slope > .35 ? "\\" : slope < -.35 ? "/" : "|", f < .25 ? rim : thread, x, y, (1 - f * .72) * front);
+        }
+      }
     }
+  };
+  for (const c of a.chains) if (!c.arm && c.z < 0) strand(c);
+  // Gallertschein: durchscheinender Körper
+  const top = bellPoint(s, unit, 0, 0), l = bellPoint(s, unit, Math.PI, 1), r = bellPoint(s, unit, 0, 1);
+  const rad = Math.hypot(r.x - l.x, r.y - l.y) / 2, mx = (top.x * .9 + (l.x + r.x) / 2 * 1.1) / 2, my = (top.y * .9 + (l.y + r.y) / 2 * 1.1) / 2;
+  const glow = lx.createRadialGradient(mx * DPR, my * DPR, 0, mx * DPR, my * DPR, rad * 1.1 * DPR);
+  glow.addColorStop(0, inner + "55"); glow.addColorStop(.6, rim + "26"); glow.addColorStop(1, rim + "00");
+  lx.globalAlpha = 1; lx.fillStyle = glow; lx.beginPath(); lx.arc(mx * DPR, my * DPR, rad * 1.1 * DPR, 0, 7); lx.fill();
+  for (const c of a.chains) if (c.arm) strand(c);
+  // Schirm: Rasterzellen mit der jeweils kräftigsten Lage
+  const cells = new Map(), R = unit * .28, nu = Math.max(50, Math.round(R * 7 / cw)), nv = Math.max(14, Math.round(R * 1.8 / ch));
+  const spin = time * .12;
+  const set = (x, y, g, col, alpha) => {
+    const gx = Math.round((x - s.x) / cw), gy = Math.round((y - s.y) / ch), key = (gx + 500) * 1000 + gy + 500, old = cells.get(key);
+    if (!old || old[4] < alpha) cells.set(key, [gx, gy, g, col, alpha]);
+  };
+  for (let i = 0; i <= nv; i++) for (let k = 0; k < nu; k++) {
+    const v = i / nv, u = k / nu * Math.PI * 2, p = bellPoint(s, unit, u, v);
+    const glass = 1 - clamp(p.facing, 0, 1) * .82, depth = .6 + .4 * clamp((p.z + 1) / 2, 0, 1);
+    const canal = (((u + spin) / (Math.PI * 2) * 8) % 1 + 1) % 1;
+    let g = glass > .8 ? (v < .35 ? "=" : Math.cos(u) > 0 ? ")" : "(") : glass > .62 ? "=" : glass > .45 ? "-" : glass > .3 ? ":" : ".", col = glass > .55 ? rim : inner, alpha = (.18 + .82 * glass * glass) * depth;
+    if (canal < .09 && v > .22) { g = Math.cos(u) > .35 ? "\\" : Math.cos(u) < -.35 ? "/" : "|"; col = thread; alpha = .75 * depth; }
+    if (v > .955) { g = "~"; col = rim; alpha = depth; }
+    else if (v < .06) { g = "-"; col = rim; alpha = .9; }
+    set(p.x, p.y, g, col, alpha);
   }
-  for (const side of [-1, 1]) for (let j = 1; j <= tall + 2; j++) {   // Mundarme
-    const x = side * half * .18 + Math.sin(time * 1.7 - j * .7 + side) * j * .18 - s.vx / unit * j * 3;
-    at(x, j, (j + Math.floor(time * 2)) & 1 ? "{" : "}", j > tall ? a.dim : fill);
+  for (let i = 0; i < 90; i++) {                      // weicher Kern unter der Kuppel
+    const u = i * 2.4 + time * .15, q = Math.sqrt(i / 90), p = bellPoint(s, unit, u, .12 + q * .34);
+    set(p.x, p.y + R * .2, q < .45 ? "*" : q < .75 ? "+" : ":", q < .6 ? thread : inner, .95 - q * .45);
   }
+  for (const [gx, gy, g, col, alpha] of cells.values()) fine(g, col, s.x + gx * cw, s.y + gy * ch, alpha);
+  for (const c of a.chains) if (!c.arm && c.z >= 0) strand(c);
+  lx.globalAlpha = 1;
 }
 
 /* ---------- Rendern ---------- */
@@ -730,9 +842,9 @@ function typical(kind, p) {
 }
 function paint(a) {
   const def = a.def, { pal, neon, natur } = palette(def), n = pal.length;
-  if (a.kind === "guppy") { a.tails = pal; a.body = natur ? "#bfe8ff" : shade(pal[0], 1.25); return; }
+  if (a.kind === "guppy") { a.look = { pal, natur }; a.sprites = null; return; }
   if (a.kind === "qualle") {
-    a.cols = [shade(pal[0], 1.15), pal[1 % pal.length], pal[2 % pal.length]]; a.dim = shade(pal[1 % pal.length], .6); return;
+    a.cols = [shade(pal[0], 1.15), pal[1 % pal.length], pal[2 % pal.length]].map(c => shade(c, 1)); return;
   }
   a.solid = a.kind === "clown" && natur && def.pattern === "verlauf" ? 1 : -1;
   a.pal = pal.map(c => [.42, .65, .88, 1.12].map(f => shade(c, f)));
@@ -768,6 +880,7 @@ function drawFish(time) {
   const cells = me.prev, prevCells = me.cells; me.cells = cells; me.prev = prevCells; cells.clear();
   const sp2 = SPECIES[me.kind], flow = sp2.flow, tailAt = sp2.tail.x0;
   const flare = me.kind === "kampf" ? (fish.flare = (fish.flare || 0) + ((fish.state === "look" ? 1 : 0) - (fish.flare || 0)) * .06) : 0;   // Kampffisch spreizt
+  const veil = sp2.tail.veil, hang = veil ? (fish.hang = (fish.hang ?? 1) + (clamp(1 - fish.speed / L * 4, 0, 1) - (fish.hang ?? 1)) * .03) : 0;
   const S = L * .5 * fish.depth, cy = Math.cos(fish.yaw), sy = Math.sin(fish.yaw),
         cp = Math.cos(fish.pitch), sp = Math.sin(fish.pitch);
   for (let i = 0; i < me.model.length; i++) {
@@ -779,7 +892,13 @@ function drawFish(time) {
     z += wave + (fish.bend || 0) * back * back * 1.6;
     y += (fish.arc || 0) * back * back * 1.4;
     if (p.kind === "fin") { y += Math.sin(fish.phase - 1.1 + x * 4) * .025 * (p.v + .2); y *= 1 + flare * .22 * p.v; }
-    if (x < tailAt) x += Math.abs(wave) * .25; // Flosse verkürzt sich beim Ausschlag
+    if (x < tailAt) x += Math.abs(wave) * .25;
+    if (veil && p.kind === "fin") {          // Schleier: Wellen laufen träge nach außen, im Stand hängt er
+      const t = p.x < tailAt ? p.v : p.v * .55, lag = time * 1.7 - t * 4.2;
+      y += Math.sin(lag + p.y * 3) * .13 * t * t - t * t * .26 * hang;
+      z += Math.cos(lag * .8 + p.y * 5) * .2 * t * t;
+      x += Math.sin(lag * .6 + p.y * 6) * .06 * t + t * t * .12 * hang;
+    } // Flosse verkürzt sich beim Ausschlag
     if (p.kind === "pec") { const f = Math.sin(time * 5.5 + (p.z > 0 ? 0 : 1.9)); y += f * p.v * .08; z += Math.sign(p.z) * f * p.v * .05; }
     if (p.kind === "fin") z += Math.sin(time * 3.1 + p.y * 9 - p.x * 5) * .045 * p.v * flow;   // Flossensaum wedelt
     if (p.kind === "fin" && x < tailAt) y += Math.sin(time * 1.9 + p.v * 3) * .03 * p.v * flow;
@@ -1214,7 +1333,7 @@ cv.addEventListener("pointerdown", e => {
   if (!menu.hidden) return toggleMenu(false);
   const x = e.offsetX, y = e.offsetY;
   ripples.push({ x, y, age: 0 });
-  const inside = a => a.kind === "guppy" ? a.members.some(g => Math.hypot(x - g.x, y - g.y) < CW * 6)
+  const inside = a => a.kind === "guppy" ? a.members.some(g => Math.hypot(x - g.x, y - g.y) < Math.max(22, guppyLen(a) * .6))
     : Math.hypot((x - a.s.x) / (lenOf(a) * (a.kind === "qualle" ? .3 : .42)), (y - a.s.y) / (lenOf(a) * (a.kind === "qualle" ? .3 : .22))) < 1;
   const hit = [...actors].reverse().find(inside);
   if (hit) {
