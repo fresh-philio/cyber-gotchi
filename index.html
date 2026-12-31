@@ -140,7 +140,18 @@ const SCHEMES = {
   "rot-weiß": ["#ff3b30", "#f4f7ff"], rot: ["#ff3b30"], "weiß": ["#e8f0ff"], "grün": ["#33ff66"],
 };
 const BGS = { tiefsee: ["#062033", "#01040a"], schwarz: ["#000000", "#000000"], petrol: ["#04302c", "#010807"], violett: ["#1c0b35", "#05020c"] };
-const DEFAULTS = { mood: "ruhig", scheme: "neon", custom: ["#ff8a00", "#ffffff", "#2a6bff"], count: 2, pattern: "verlauf",
+// Einrichtung hat eigene Farben, unabhängig vom Fisch
+const PLANT_COLORS = {
+  neon: ["#22b58c", "#35b9c9", "#a056c9"], natur: ["#3f9b3a", "#7fae3c", "#2f7d55"], koralle: ["#ff6f61", "#ffa14a", "#e8508c"],
+  rot: ["#d9342b"], "weiß": ["#c9d6e8"], "grün": ["#2bd45a"],
+};
+const GRAVEL_COLORS = {
+  neon: ["#3a6f8f", "#5b4f8c", "#2f7f7a", "#7a4a86"], natur: ["#8a6f4d", "#b0946a", "#6e5a43", "#c2ab84"], schiefer: ["#566270", "#727d8c", "#434c59"],
+  rot: ["#8c2a24", "#b53a30"], "weiß": ["#aab4c4", "#dfe6f2"], "grün": ["#1c7a36", "#27a84b"],
+};
+const DEFAULTS = {
+  plantScheme: "neon", plantCustom: ["#3f9b3a", "#c9d94a", "#ff6f61"], plantCount: 2,
+  gravelScheme: "neon", gravelCustom: ["#8a6f4d", "#d8c8a0", "#444c58"], gravelCount: 2, mood: "ruhig", scheme: "neon", custom: ["#ff8a00", "#ffffff", "#2a6bff"], count: 2, pattern: "verlauf",
   seed: 7, bg: "tiefsee", bgColor: "#10243a", weich: true, kies: true, pflanzen: true, glow: "weich", glitzer: false, blasen: true, fps: 30 };
 let cfg = { ...DEFAULTS };
 try { cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("cybergotchi-cfg")) }; } catch {}
@@ -236,8 +247,8 @@ const floorY = x => H - gravelH(x) - 8;
 function buildBed() {
   bx.clearRect(0, 0, bed.width, bed.height);
   if (!cfg.kies) return;
-  const neon = cfg.scheme === "neon";
-  const cols = (neon ? ["#3a6f8f", "#5b4f8c", "#2f7f7a", "#7a4a86"] : [TINT.ui, TINT.food]).flatMap(c => [shade(c, neon ? .7 : .28), shade(c, neon ? 1 : .45)]);
+  const pal = cfg.gravelScheme === "eigene" ? cfg.gravelCustom.slice(0, cfg.gravelCount) : GRAVEL_COLORS[cfg.gravelScheme] || GRAVEL_COLORS.neon;
+  const cols = pal.flatMap(c => [shade(c, .7), shade(c, 1)]);
   const hash = (a, b) => { const v = Math.sin(a * 91.7 + b * 47.3) * 43758.5453; return v - Math.floor(v); };
   for (let j = 0, y = H - 4; y > H - 70; j++, y -= 7)
     for (let i = 0, x = 3; x < W + 6; i++, x += 8) {
@@ -247,9 +258,9 @@ function buildBed() {
     }
 }
 function plantColors(type) {
-  if (cfg.scheme === "neon") return { tang: ["#14806a", "#22b58c"], gras: ["#2a7fa0", "#35b9c9"], blatt: ["#6b3f9e", "#a056c9"] }[type];
-  const base = type === "blatt" ? TINT.food : TINT.ui;
-  return [shade(base, .35), shade(base, .6)];
+  const pal = cfg.plantScheme === "eigene" ? cfg.plantCustom.slice(0, cfg.plantCount) : PLANT_COLORS[cfg.plantScheme] || PLANT_COLORS.neon;
+  const c = pal[["tang", "gras", "blatt"].indexOf(type) % pal.length];
+  return [shade(c, .65), shade(c, .95)];
 }
 function drawPlants(time, front) {
   if (!cfg.pflanzen) return;
@@ -558,15 +569,17 @@ const group = (title, key, options, extra = "") => `<h2>${title}</h2><div class=
 const onoff = [[true, "an"], [false, "aus"]];
 function renderMenu() {
   const scroll = menu.scrollTop;
-  const custom = cfg.scheme !== "eigene" ? "" : `<div class="row" style="margin-top:8px">` +
-    cfg.custom.slice(0, cfg.count).map((c, i) => `<input type="color" data-c="${i}" value="${c}" aria-label="Farbe ${i + 1}">`).join("") +
-    [1, 2, 3].map(n => `<button type="button" data-k="count" data-v="${n}" aria-pressed="${cfg.count === n}">${n}</button>`).join("") + "</div>";
+  const picker = (scheme, list, count) => cfg[scheme] !== "eigene" ? "" : `<div class="row" style="margin-top:8px">` +
+    cfg[list].slice(0, cfg[count]).map((c, i) => `<input type="color" data-list="${list}" data-c="${i}" value="${c}" aria-label="Farbe ${i + 1}">`).join("") +
+    [1, 2, 3].map(n => `<button type="button" data-k="${count}" data-v="${n}" aria-pressed="${cfg[count] === n}">${n}</button>`).join("") + "</div>";
+  const colors = (title, key, table) => group(title, key, [...Object.keys(table), "eigene"].map(k => [k]));
   menu.innerHTML = `<header><b>// einstellungen</b><button type="button" data-act="close" aria-label="Schließen">✕</button></header>` +
     group("temperament", "mood", Object.keys(MOODS).map(k => [k])) +
-    group("farbschema", "scheme", [...Object.keys(SCHEMES), "eigene"].map(k => [k])) + custom +
+    colors("farbschema fisch", "scheme", SCHEMES) + picker("scheme", "custom", "count") +
     group("muster", "pattern", [["verlauf"], ["flecken"], ["einfarbig"]], cfg.pattern === "flecken" ? `<button type="button" data-act="dice">↻ neu würfeln</button>` : "") +
     group("becken", "bg", [...Object.keys(BGS), "eigene"].map(k => [k]), cfg.bg === "eigene" ? `<input type="color" data-bg value="${cfg.bgColor}" aria-label="Beckenfarbe">` : "") +
-    group("kies", "kies", onoff) + group("pflanzen", "pflanzen", onoff) + group("weiche flossen", "weich", onoff) + group("glow", "glow", [["aus"], ["weich"], ["stark"]]) +
+    group("kies", "kies", onoff) + (cfg.kies ? colors("kiesfarbe", "gravelScheme", GRAVEL_COLORS) + picker("gravelScheme", "gravelCustom", "gravelCount") : "") +
+    group("pflanzen", "pflanzen", onoff) + (cfg.pflanzen ? colors("pflanzenfarbe", "plantScheme", PLANT_COLORS) + picker("plantScheme", "plantCustom", "plantCount") : "") + group("weiche flossen", "weich", onoff) + group("glow", "glow", [["aus"], ["weich"], ["stark"]]) +
     group("glitzern", "glitzer", onoff) + group("luftblasen", "blasen", onoff) +
     group("bildrate", "fps", [[20, "20 · akku"], [30, "30"], [60, "60 · flüssig"]]) +
     `<div class="row" style="margin-top:16px"><button type="button" data-act="reset">alles zurücksetzen</button></div>`;
@@ -593,7 +606,8 @@ menu.addEventListener("click", e => {
   changed();
 });
 menu.addEventListener("input", e => {
-  if (e.target.dataset.c !== undefined) cfg.custom = cfg.custom.map((c, i) => i === +e.target.dataset.c ? e.target.value : c);
+  const { list, c: index } = e.target.dataset;
+  if (list) cfg[list] = cfg[list].map((c, i) => i === +index ? e.target.value : c);
   else if (e.target.dataset.bg !== undefined) cfg.bgColor = e.target.value;
   store(); recolor();
 });

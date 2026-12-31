@@ -1,4 +1,4 @@
-# Cyber-Gotchi (v0.4)
+# Cyber-Gotchi (v0.5)
 ASCII-Fisch im Neon-Aquarium. Tippen ins Wasser = Futter, Tippen auf den Fisch = er flüchtet.
 
 Deployment: Dateien ins Repo-Root, dann Settings → Pages → Branch `main`.
