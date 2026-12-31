@@ -1,0 +1,6 @@
+# Cyber-Gotchi (v0.1)
+ASCII-Fisch im Neon-Aquarium. Tippen ins Wasser = Futter, Tippen auf den Fisch = er flüchtet.
+
+Deployment: Dateien ins Repo-Root, dann Settings → Pages → Branch `main`.
+Bei Änderungen `CACHE` in `sw.js` hochzählen.
+Schrift: JetBrains Mono (OFL, siehe FONT-LICENSE.txt).

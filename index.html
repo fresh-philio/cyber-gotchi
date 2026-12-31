@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#02070d">
+<title>Cyber-Gotchi</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+@font-face{font-family:CG;src:url(font.woff2) format("woff2")}
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#02070d;overflow:hidden}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Aquarium mit einem ASCII-Fisch. Tippen streut Futter."></canvas>
+<script>
+"use strict";
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const layer = document.createElement("canvas"), lx = layer.getContext("2d");
+const glowA = document.createElement("canvas"), ga = glowA.getContext("2d");
+const glowB = document.createElement("canvas"), gb = glowB.getContext("2d");
+let W, H, DPR, L, CW, CH;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+/* ---------- Glyphen-Cache ---------- */
+const atlas = new Map();
+function glyph(ch, col) {
+  const key = ch + col;
+  let g = atlas.get(key);
+  if (!g) {
+    g = document.createElement("canvas");
+    g.width = Math.ceil(CW * DPR * 2); g.height = Math.ceil(CH * DPR * 1.5);
+    const x = g.getContext("2d");
+    x.font = `${CH * DPR * 1.08}px CG, monospace`;
+    x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = col;
+    x.fillText(ch, g.width / 2, g.height / 2);
+    atlas.set(key, g);
+  }
+  return g;
+}
+function put(target, ch, col, x, y) {
+  const g = glyph(ch, col);
+  target.drawImage(g, Math.round(x * DPR - g.width / 2), Math.round(y * DPR - g.height / 2));
+}
+
+/* ---------- Fischmodell (Länge: x von -1 Schwanz bis +1 Nase) ---------- */
+// Körperprofil: [x, oben, unten, dicke]
+const PROF = [[-.52,.11,.11,.045],[-.35,.17,.15,.08],[-.1,.27,.24,.13],[.18,.36,.31,.17],[.45,.31,.28,.16],[.68,.2,.2,.12],[.83,.09,.09,.07],[.88,.025,.025,.02]];
+function profile(x) {
+  let i = 0; while (i < PROF.length - 2 && x > PROF[i + 1][0]) i++;
+  const a = PROF[i], b = PROF[i + 1], t = clamp((x - a[0]) / (b[0] - a[0]), 0, 1);
+  return [lerp(a[1], b[1], t), lerp(a[2], b[2], t), lerp(a[3], b[3], t)];
+}
+const pts = [];
+function add(x, y, z, ch, kind, v, n) { pts.push({ x, y, z, ch, kind, v, n }); }
+function build() {
+  pts.length = 0;
+  // Körper
+  for (let x = -.52; x <= .88; x += .018) {
+    const [up, dn, th] = profile(x);
+    for (let k = 0; k < 72; k++) {
+      const a = k / 72 * Math.PI * 2, s = Math.sin(a), c = Math.cos(a);
+      const h = s > 0 ? up : dn, y = s * h, z = c * th;
+      const u = Math.floor((x + 1) * 17), w = Math.floor((s + 1) * 6.5);
+      let ch = (u + w) % 2 ? "(" : "{";
+      if (s > .72) ch = (u % 2) ? "%" : "#";
+      else if (s < -.62) ch = (u % 2) ? "=" : "-";
+      if (x > .48) ch = s > .35 ? "%" : s < -.35 ? "=" : ":";
+      if (x < -.33) ch = "=";
+      add(x, y, z, ch, "body", s, [0, s / h, c / th]);
+    }
+  }
+  // Kiemenbogen
+  for (let a = -1.15; a <= 1.15; a += .05) {
+    const x = .42 + Math.cos(a) * .07, [up, dn, th] = profile(x), s = Math.sin(a) * .8;
+    for (const side of [1, -1])
+      add(x, s * (s > 0 ? up : dn), side * th * Math.sqrt(1 - s * s) * 1.06, ")", "gill", s, [0, 0, side]);
+  }
+  // Auge und Maul
+  for (const side of [1, -1]) {
+    const th = profile(.62)[2];
+    for (let dx = -.07; dx <= .07; dx += .012) for (let dy = -.07; dy <= .07; dy += .012) {
+      const r = Math.hypot(dx, dy); if (r > .07) continue;
+      add(.62 + dx, .065 + dy, side * (th + .012), r < .034 ? "@" : "0", r < .034 ? "pupil" : "iris", 0, [0, 0, side]);
+    }
+    for (let x = .76; x <= .87; x += .012) add(x, -.035, side * (profile(x)[2] + .008), "-", "mouth", 0, [0, 0, side]);
+  }
+  // Schwanzflosse (gegabelt)
+  for (let t = 0; t <= 1; t += .03) for (let s = -1; s <= 1; s += .03) {
+    const len = .5 * (.55 + .45 * Math.abs(s));
+    const x = -.5 - t * len, y = s * (.07 + t * .36);
+    const ch = t > .86 ? ":" : s > .2 ? "\\" : s < -.2 ? "/" : "=";
+    add(x, y, 0, ch, "fin", t, null);
+  }
+  // Rücken- und Afterflosse
+  for (let t = 0; t <= 1; t += .025) for (let h = 0; h <= 1; h += .07) {
+    let x = lerp(-.14, .3, t), top = profile(x)[0];
+    let hh = .24 * Math.sin(Math.PI * clamp(t * .85 + .08, 0, 1));
+    add(x - h * .14, top + h * hh, 0, h > .8 ? "^" : "/", "fin", h, null);
+    if (t < .6) { x = lerp(-.28, .02, t / .6); const bot = profile(x)[1];
+      add(x - h * .11, -bot - h * .13 * Math.sin(Math.PI * clamp(t / .6, .1, .9)), 0, "\\", "fin", h, null); }
+  }
+  // Brustflossen
+  for (const side of [1, -1]) for (let t = 0; t <= 1; t += .05) for (let s = -1; s <= 1; s += .1) {
+    add(.34 - t * .24, -.08 - t * .08 + s * t * .09, side * (profile(.3)[2] + .02 + t * .09), t > .8 ? "'" : "~", "pec", t, null);
+  }
+}
+
+/* ---------- Zustand ---------- */
+const fish = { x: 0, y: 0, vx: 0, vy: 0, speed: 0, yaw: 0, yawGoal: 0, pitch: 0, phase: 0, amp: .5,
+  state: "cruise", t: 0, tx: 0, ty: 0, gulp: 0, depth: 1, depthGoal: 1 };
+let food = [], bubbles = [], ripples = [];
+let satiety = .5;
+try {
+  const s = JSON.parse(localStorage.getItem("cybergotchi"));
+  if (s) satiety = clamp(s.satiety - (Date.now() - s.at) / 36e5 / 24, 0, 1); // leer nach ca. einem Tag
+} catch {}
+function save() { try { localStorage.setItem("cybergotchi", JSON.stringify({ satiety, at: Date.now() })); } catch {} }
+
+function resize() {
+  const oldW = W, oldH = H;
+  DPR = Math.min(devicePixelRatio || 1, 2);
+  W = cv.clientWidth; H = cv.clientHeight;
+  L = Math.min(W * .68, H * .62, 520);           // Fischlänge in px
+  CH = Math.max(7, L / 34); CW = CH * .6;
+  for (const c of [cv, layer]) { c.width = W * DPR; c.height = H * DPR; }
+  glowA.width = Math.ceil(W / 5); glowA.height = Math.ceil(H / 5);
+  glowB.width = Math.ceil(W / 14); glowB.height = Math.ceil(H / 14);
+  atlas.clear();
+  if (oldW) { fish.x *= W / oldW; fish.y *= H / oldH; fish.tx *= W / oldW; fish.ty *= H / oldH; }
+}
+
+function newTarget() {
+  const mx = Math.min(L * .55, W * .34), my = Math.min(L * .38, H * .25);
+  let x, n = 0;
+  do x = rnd(mx, W - mx); while (Math.abs(x - fish.x) < W * .2 && ++n < 8);
+  fish.tx = x; fish.ty = clamp(fish.y + rnd(-H * .25, H * .25), my + 30, H - my);
+  fish.depthGoal = rnd(.82, 1.08);
+}
+function setState(s) {
+  fish.state = s;
+  if (s === "cruise") { fish.t = rnd(5, 12); newTarget(); }
+  if (s === "rest") fish.t = rnd(2.5, 6);
+  if (s === "look") { fish.t = rnd(2, 4); fish.depthGoal = 1.15; }
+}
+
+/* ---------- Verhalten ---------- */
+const nose = () => ({ x: fish.x + Math.cos(fish.yaw) * Math.cos(fish.pitch) * L * .4 * fish.depth,
+                      y: fish.y - Math.sin(fish.pitch) * L * .4 * fish.depth });
+function update(dt) {
+  satiety = Math.max(0, satiety - dt / 86400);
+  fish.t -= dt;
+
+  // Futter sinkt
+  for (const f of food) {
+    f.age += dt;
+    f.y += (f.y < H - 14 ? 16 + f.w * 10 : 0) * dt;
+    f.x += Math.sin(f.age * 1.7 + f.w * 9) * 9 * dt;
+  }
+  food = food.filter(f => f.age < 45);
+
+  const wants = food.length && satiety < .98 && fish.state !== "flee";
+  if (wants) fish.state = "eat";
+  else if (fish.state === "eat") setState("rest");
+
+  let goalX = fish.tx, goalY = fish.ty, want = 0;
+  if (fish.state === "eat") {
+    let best, bd = 1e9;
+    for (const f of food) { const d = Math.hypot(f.x - fish.x, f.y - fish.y); if (d < bd) bd = d, best = f; }
+    goalX = best.x; goalY = best.y;
+    want = L * (satiety < .35 ? .75 : .48);
+    const n = nose(), d = Math.hypot(best.x - n.x, best.y - n.y);
+    if (d < L * .22) want *= .45;
+    if (d < L * .11) {
+      food.splice(food.indexOf(best), 1); fish.gulp = .35; satiety = Math.min(1, satiety + .06); save();
+      bubbles.push({ x: n.x, y: n.y, v: 40, r: 0 });
+    }
+  } else if (fish.state === "flee") {
+    want = L * 1.5;
+    if (fish.t <= 0) setState("rest");
+  } else if (fish.state === "cruise") {
+    want = L * .2;
+    if (Math.hypot(goalX - fish.x, goalY - fish.y) < L * .25 || fish.t <= 0)
+      setState(Math.random() < .55 ? "cruise" : Math.random() < .75 ? "rest" : "look");
+  } else { // rest, look
+    goalX = fish.x; goalY = fish.y;
+    if (fish.t <= 0) setState("cruise");
+  }
+
+  const dx = goalX - fish.x, dy = goalY - fish.y;
+  // Blickrichtung: nur wenden, wenn das Ziel klar auf der anderen Seite liegt
+  if (want && Math.abs(dx) > L * (fish.state === "eat" ? .12 : .2)) fish.yawGoal = dx > 0 ? 0 : Math.PI;
+  let yawTo = fish.yawGoal;
+  if (fish.state === "look") yawTo = fish.yawGoal === 0 ? 1.15 : Math.PI - 1.15;
+  const turnRate = fish.state === "flee" ? 7 : fish.state === "eat" ? 3.6 : 2.5;
+  const oldYaw = fish.yaw;
+  fish.yaw += clamp(yawTo - fish.yaw, -turnRate * dt, turnRate * dt);
+  const turning = Math.abs(fish.yaw - oldYaw) / Math.max(dt, .001);
+
+  const pitchTo = want ? clamp(Math.atan2(-dy, Math.abs(dx) + L * .25), -.5, .5) * Math.abs(Math.cos(fish.yaw)) ** 2 : Math.sin(performance.now() / 1400) * .04;
+  fish.pitch += (pitchTo - fish.pitch) * Math.min(1, dt * 4);
+
+  // Stoß-und-Gleit-Schwimmen
+  const facing = Math.abs(Math.cos(fish.yaw));
+  if (want && fish.speed < want * .65) fish.burst = 1;
+  if (fish.speed > want * 1.1 || !want) fish.burst = 0;
+  if (fish.burst) fish.speed += (want * 1.25 - fish.speed) * Math.min(1, dt * 3);
+  else fish.speed *= Math.exp(-dt * (want ? .65 : 1.8));
+
+  const dir = Math.cos(fish.yaw) >= 0 ? 1 : -1;
+  fish.x += dir * fish.speed * Math.cos(fish.pitch) * (.25 + .75 * facing) * dt;
+  fish.y -= fish.speed * Math.sin(fish.pitch) * dt;
+  fish.y += Math.sin(performance.now() / 900) * L * .012 * dt; // Schweben
+  const mx = Math.min(L * .42, W * .3), my = Math.min(L * .3, H * .2);
+  fish.x = clamp(fish.x, mx, W - mx);
+  fish.y = clamp(fish.y, my, H - my * .6);
+
+  const v = fish.speed / L;
+  const freq = 3 + v * 11 + turning * 1.2 + (fish.burst ? 3 : 0);
+  fish.phase += freq * dt;
+  fish.amp += ((fish.burst ? 1 : .35 + v * .5) - fish.amp) * Math.min(1, dt * 4);
+  fish.depth += (fish.depthGoal - fish.depth) * Math.min(1, dt * .6);
+  fish.gulp = Math.max(0, fish.gulp - dt);
+
+  if (Math.random() < dt * .5) bubbles.push({ x: rnd(0, W), y: H + 10, v: rnd(20, 45), r: rnd(0, 9) });
+  for (const b of bubbles) { b.y -= b.v * dt; b.x += Math.sin(b.y / 22 + b.r) * 8 * dt; }
+  bubbles = bubbles.filter(b => b.y > 34);
+  for (const r of ripples) r.age += dt;
+  ripples = ripples.filter(r => r.age < .8);
+}
+
+/* ---------- Rendern ---------- */
+const COLORS = ["#ff3fd4", "#d75cff", "#9a7bff", "#4f9dff", "#22d3ff", "#3dfff0"]; // Bauch -> Rücken
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgb(${[16, 8, 0].map(s => Math.min(255, Math.round(((n >> s) & 255) * f))).join(",")})`;
+}
+const SHADES = COLORS.map(c => [.42, .65, .88, 1.12].map(f => shade(c, f)));
+const cells = new Map();
+
+function drawFish(time) {
+  cells.clear();
+  const S = L * .5 * fish.depth, cy = Math.cos(fish.yaw), sy = Math.sin(fish.yaw),
+        cp = Math.cos(fish.pitch), sp = Math.sin(fish.pitch), flap = Math.sin(time * 5.5);
+  for (const p of pts) {
+    let { x, y, z } = p;
+    // Körperwelle: Kopf ruhig, Schwanz schlägt
+    const back = clamp((.55 - x) / 1.5, 0, 1);
+    const wave = Math.sin(fish.phase + x * 3.6) * back * back * .24 * fish.amp;
+    z += wave;
+    if (p.kind === "fin") y += Math.sin(fish.phase - 1.1 + x * 4) * .025 * (p.v + .2);
+    if (x < -.52) x += Math.abs(wave) * .25; // Flosse verkürzt sich beim Ausschlag
+    if (p.kind === "pec") { y += flap * p.v * .07; z += Math.sign(p.z) * flap * p.v * .04; }
+    if (p.kind === "mouth" && fish.gulp > 0) y -= Math.sin(fish.gulp * 18) ** 2 * .06;
+    // Nicken (um z), dann Drehen (um y)
+    const x1 = x * cp - y * sp, y1 = x * sp + y * cp;
+    const xr = x1 * cy - z * sy, zr = x1 * sy + z * cy;  // zr > 0 = zum Betrachter
+    const persp = 1 + zr * .18;
+    const gx = Math.round(xr * S * persp / CW), gy = Math.round(-y1 * S * persp / CH);
+    const key = (gx + 500) * 1000 + gy + 500;
+    const old = cells.get(key);
+    if (old && old.z >= zr) continue;
+    let light = 2;
+    if (p.n) {
+      let [nx, ny, nz] = p.n; const l = Math.hypot(ny, nz) || 1; ny /= l; nz /= l;
+      const rz = (nx * cp - ny * sp) * sy + nz * cy;
+      const ry = ny * cp;
+      const d = ry * .55 + Math.abs(rz) * .75;
+      light = d > .86 ? 3 : d > .58 ? 2 : d > .25 ? 1 : 0;
+    }
+    let col, ch = p.ch;
+    if (p.kind === "pupil") col = "#06121f";
+    else if (p.kind === "iris") col = "#fff6a8";
+    else if (p.kind === "mouth") col = "#ffd0f2";
+    else if (p.kind === "gill") col = "#ffffff";
+    else if (p.kind === "fin") col = SHADES[p.y > 0 ? 5 : 0][p.v > .75 ? 3 : 1];
+    else if (p.kind === "pec") col = "#ffc857";
+    else {
+      let i = clamp(Math.floor((p.v + 1) / 2 * 6), 0, 5);
+      // Schimmer läuft über die Schuppen
+      const glint = Math.sin(p.x * 7 - p.v * 2 - time * 1.3) > .965;
+      col = glint ? "#eaffff" : SHADES[i][light];
+    }
+    cells.set(key, { z: zr, gx, gy, ch, col, kind: p.kind });
+  }
+  for (const c of cells.values()) {
+    const x = fish.x + c.gx * CW, y = fish.y + c.gy * CH;
+    if (c.kind === "body" || c.kind === "pupil" || c.kind === "iris") // verdeckt, was dahinter liegt
+      lx.clearRect((x - CW / 2) * DPR, (y - CH / 2) * DPR, CW * DPR, CH * DPR);
+    put(lx, c.ch, c.col, x, y);
+  }
+}
+
+function draw(time) {
+  lx.clearRect(0, 0, layer.width, layer.height);
+  // Wasseroberfläche
+  for (let x = CW; x < W; x += CW * 1.5) {
+    const s = Math.sin(x / 38 + time * 1.4) + Math.sin(x / 17 - time);
+    put(lx, s > .5 ? "~" : s > -.6 ? "-" : "_", "#1f7fa8", x, 26 + s * 2.5);
+  }
+  for (const b of bubbles) put(lx, b.r < 4 ? "°" : b.r < 7 ? "o" : ".", "#2a86b5", b.x, b.y);
+  drawFish(time);
+  for (const f of food) put(lx, f.w > .5 ? "*" : "•", "#ffb020", f.x, f.y);
+  for (const r of ripples) for (let i = 0; i < 8; i++) {
+    const a = i / 8 * Math.PI * 2, d = 8 + r.age * 55;
+    if (r.age < .5 || i % 2) put(lx, "·", "#8fe9ff", r.x + Math.cos(a) * d, r.y + Math.sin(a) * d);
+  }
+
+  const bg = ctx.createLinearGradient(0, 0, 0, cv.height);
+  bg.addColorStop(0, "#062033"); bg.addColorStop(1, "#01040a");
+  ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, cv.width, cv.height);
+  // Glow: verkleinern und additiv hochskalieren (billig, läuft auch auf iOS)
+  ga.clearRect(0, 0, glowA.width, glowA.height); ga.drawImage(layer, 0, 0, glowA.width, glowA.height);
+  gb.clearRect(0, 0, glowB.width, glowB.height); gb.drawImage(glowA, 0, 0, glowB.width, glowB.height);
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = .55; ctx.drawImage(glowA, 0, 0, cv.width, cv.height);
+  ctx.globalAlpha = .8; ctx.drawImage(glowB, 0, 0, cv.width, cv.height);
+  ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+  ctx.drawImage(layer, 0, 0);
+}
+
+/* ---------- Eingabe & Loop ---------- */
+cv.addEventListener("pointerdown", e => {
+  const x = e.offsetX, y = e.offsetY;
+  ripples.push({ x, y, age: 0 });
+  if (Math.hypot((x - fish.x) / (L * .42), (y - fish.y) / (L * .22)) < 1) {
+    // Fisch angetippt: Fluchtsprung
+    food = [];
+    fish.state = "flee"; fish.t = 1.1;
+    fish.tx = fish.x < W / 2 ? W * .85 : W * .15;
+    fish.ty = clamp(fish.y + (y > fish.y ? -1 : 1) * H * .2, H * .2, H * .8);
+    fish.speed = L * 1.2;
+    return;
+  }
+  for (let i = 0; i < 3; i++) food.push({ x: x + rnd(-16, 16), y: Math.max(34, y + rnd(-8, 8)), age: 0, w: Math.random() });
+  food = food.slice(-18);
+});
+let last = 0, acc = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (now - last < 1000 / 31) return; // ca. 30 fps schont den Akku
+  const dt = Math.min(.05, (now - last) / 1000 || .016); last = now;
+  update(dt); draw(now / 1000);
+}
+addEventListener("resize", resize);
+document.addEventListener("visibilitychange", () => { if (document.hidden) save(); });
+(async () => {
+  try { await document.fonts.load("20px CG"); } catch {}
+  resize(); build();
+  fish.x = W / 2; fish.y = H / 2; setState("cruise");
+  requestAnimationFrame(frame);
+})();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
