@@ -161,7 +161,7 @@ const GRAVEL_COLORS = {
   rot: ["#8c2a24", "#b53a30"], "weiß": ["#aab4c4", "#dfe6f2"], "grün": ["#1c7a36", "#27a84b"],
 };
 const DEFAULTS = {
-  wach: false,
+  wach: false, ton: false, lautstaerke: "mittel", rauschen: true,
   plantScheme: "neon", plantCustom: ["#3f9b3a", "#c9d94a", "#ff6f61"], plantCount: 2,
   gravelScheme: "neon", gravelCustom: ["#8a6f4d", "#d8c8a0", "#444c58"], gravelCount: 2, mood: "ruhig", scheme: "neon", custom: ["#ff8a00", "#ffffff", "#2a6bff"], count: 2, pattern: "verlauf",
   seed: 7, bg: "tiefsee", bgColor: "#10243a", weich: true, kies: true, pflanzen: true, glow: "weich", glitzer: false, blasen: true, fps: 30 };
@@ -169,7 +169,7 @@ let cfg = { ...DEFAULTS };
 function cleanCfg(src) {
   const out = clone(DEFAULTS), color = c => /^#[0-9a-f]{6}$/i.test(c);
   const oneOf = { mood: Object.keys(MOODS), scheme: [...Object.keys(SCHEMES), "eigene"], pattern: ["verlauf", "flecken", "einfarbig"],
-    bg: [...Object.keys(BGS), "eigene"], glow: ["aus", "weich", "stark"], fps: [20, 30, 60],
+    bg: [...Object.keys(BGS), "eigene"], glow: ["aus", "weich", "stark"], lautstaerke: ["leise", "mittel", "laut"], fps: [20, 30, 60],
     plantScheme: [...Object.keys(PLANT_COLORS), "eigene"], gravelScheme: [...Object.keys(GRAVEL_COLORS), "eigene"],
     count: [1, 2, 3], plantCount: [1, 2, 3], gravelCount: [1, 2, 3] };
   for (const k in out) {
@@ -348,6 +348,8 @@ const nose = () => ({ x: fish.x + Math.cos(fish.yaw) * Math.cos(fish.pitch) * L 
                       y: fish.y - Math.sin(fish.pitch) * L * .4 * fish.depth });
 function update(dt) {
   satiety = Math.max(0, satiety - dt / 86400);
+  ambientSound(dt);
+  if (cfg.kies) { const n = nose(); if (n.y > floorY(n.x) - CH * 2) crunch(); }   // Schnauze am Kies
   fish.t -= dt;
 
   // Futter sinkt
@@ -373,7 +375,7 @@ function update(dt) {
     const n = nose(), d = Math.hypot(best.x - n.x, best.y - n.y);
     if (d < L * .22) want *= .45;
     if (d < L * .15 || Math.hypot(best.x - fish.x, best.y - fish.y) < L * .25) {
-      food.splice(food.indexOf(best), 1); fish.gulp = .35; satiety = Math.min(1, satiety + .06); save();
+      food.splice(food.indexOf(best), 1); fish.gulp = .35; blub(rnd(150, 200), .3); satiety = Math.min(1, satiety + .06); save();
       bubbles.push({ x: n.x, y: n.y, v: 40, r: 0 });
     }
   } else if (fish.state === "flee") {
@@ -390,7 +392,7 @@ function update(dt) {
     const there = Math.hypot(fish.tx - fish.x, goalY - fish.y) < L * .14;
     want = there ? 0 : L * fish.pace;
     if (there) {
-      if (Math.random() < dt * 1.6) { fish.gulp = .3; const n = nose(); burst(n.x, Math.min(n.y, floorY(n.x)), 3, 25); }
+      if (Math.random() < dt * 1.6) { fish.gulp = .3; const n = nose(); burst(n.x, Math.min(n.y, floorY(n.x)), 3, 25); crunch(); }
       if (Math.random() < dt * .35) fish.tx = clamp(fish.tx + rnd(-L, L) * .35, L * .5, VW - L * .5);
     }
     if (fish.t <= 0) setState("cruise");
@@ -625,7 +627,7 @@ let backup = { paste: false, text: "", msg: "", undo: null };
 const exportData = () => JSON.stringify({ app: "cyber-gotchi", v: 1, cfg, layouts });
 function applyData(d) {
   cfg = cleanCfg(d.cfg); layouts = cleanLayouts(d.layouts);
-  store(); saveLayouts(); recolor(); setState("cruise"); keepAwake();
+  store(); saveLayouts(); recolor(); setState("cruise"); keepAwake(); audioSync();
 }
 function importData(text) {
   try {
@@ -679,6 +681,58 @@ async function syncWake() {
 const keepAwake = () => wakeQueue = wakeQueue.then(syncWake);   // nacheinander, kein Wettlauf
 document.addEventListener("visibilitychange", keepAwake);
 addEventListener("pointerdown", () => { if (cfg.wach) keepAwake(); });
+
+/* ---------- Ton (alles im Browser erzeugt, keine Dateien) ---------- */
+let AC = null, master, hiss, noiseBuf, lastCrunch = 0;
+function audioSync() {
+  if (!cfg.ton || document.hidden) { AC?.suspend().catch(() => {}); return; }
+  if (!AC) {
+    const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return;
+    AC = new Ctx();
+    master = AC.createGain(); master.connect(AC.destination);
+    noiseBuf = AC.createBuffer(1, AC.sampleRate * 3, AC.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = AC.createBufferSource(), low = AC.createBiquadFilter(), swell = AC.createOscillator(), depth = AC.createGain();
+    src.buffer = noiseBuf; src.loop = true; low.type = "lowpass"; low.frequency.value = 320;
+    hiss = AC.createGain();
+    src.connect(low).connect(hiss).connect(master);
+    swell.frequency.value = .09; depth.gain.value = 90; swell.connect(depth).connect(low.frequency);  // sanftes Wogen
+    src.start(); swell.start();
+  }
+  master.gain.value = { leise: .3, mittel: .65, laut: 1.3 }[cfg.lautstaerke];
+  hiss.gain.value = cfg.rauschen ? .09 : 0;
+  AC.resume().catch(() => {});
+}
+const audible = () => cfg.ton && AC?.state === "running";
+function envelope(vol, t, dur) {
+  const g = AC.createGain();
+  g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + .008); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  g.connect(master); return g;
+}
+function blub(f, vol, delay = 0) {          // Luftblase: kurzer Ton, der nach oben rutscht
+  if (!audible()) return;
+  const t = AC.currentTime + delay, o = AC.createOscillator(), dur = rnd(.07, .13);
+  o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * rnd(1.8, 2.5), t + dur);
+  o.connect(envelope(vol, t, dur)); o.start(t); o.stop(t + dur + .02);
+}
+function crunch() {                         // Kies: ein paar winzige Körner
+  if (!audible() || !cfg.kies || AC.currentTime - lastCrunch < .45) return;
+  lastCrunch = AC.currentTime;
+  for (let i = 0; i < 6; i++) {
+    const t = lastCrunch + i * rnd(.012, .04), s = AC.createBufferSource(), band = AC.createBiquadFilter();
+    s.buffer = noiseBuf; band.type = "bandpass"; band.frequency.value = rnd(1400, 4200); band.Q.value = 2.5;
+    s.connect(band).connect(envelope(rnd(.08, .2), t, .035)); s.start(t, rnd(0, 2), .05);
+  }
+}
+function ambientSound(dt) {
+  if (!audible() || Math.random() > dt * .55) return;
+  const f = rnd(240, 620), n = 1 + Math.floor(Math.random() * 4);
+  for (let i = 0; i < n; i++) blub(f * rnd(.85, 1.3), rnd(.03, .09), i * rnd(.07, .16));
+}
+document.addEventListener("visibilitychange", audioSync);
+// Browser erlauben Ton erst nach einer Berührung
+for (const ev of ["pointerup", "keydown"]) addEventListener(ev, () => { if (cfg.ton && AC?.state !== "running") audioSync(); });
 
 /* ---------- Builder ---------- */
 const bar = document.getElementById("build");
@@ -778,6 +832,7 @@ function renderMenu() {
   menu.innerHTML = `<header><b>// einstellungen</b><button type="button" data-act="close" aria-label="Schließen">✕</button></header>` +
     `<div class="row" style="margin-top:10px"><button type="button" data-act="build">✎ becken einrichten</button></div>` +
     group("temperament", "mood", Object.keys(MOODS).map(k => [k])) +
+    group("ton", "ton", onoff) + (cfg.ton ? group("lautstärke", "lautstaerke", [["leise"], ["mittel"], ["laut"]]) + group("wasserrauschen", "rauschen", onoff) : "") +
     colors("farbschema fisch", "scheme", SCHEMES) + picker("scheme", "custom", "count") +
     group("muster", "pattern", [["verlauf"], ["flecken"], ["einfarbig"]], cfg.pattern === "flecken" ? `<button type="button" data-act="dice">↻ neu würfeln</button>` : "") +
     group("becken", "bg", [...Object.keys(BGS), "eigene"].map(k => [k]), cfg.bg === "eigene" ? `<input type="color" data-bg value="${cfg.bgColor}" aria-label="Beckenfarbe">` : "") +
@@ -812,7 +867,7 @@ menu.addEventListener("click", e => {
     if (k === "mood") setState("cruise");
     if (k === "wach") keepAwake();
   }
-  changed();
+  changed(); audioSync();
 });
 menu.addEventListener("input", e => {
   const { list, c: index } = e.target.dataset;
@@ -840,8 +895,10 @@ cv.addEventListener("pointerdown", e => {
     fish.ty = clamp(fish.y + (y > fish.y ? -1 : 1) * H * .2, H * .2, H * .8);
     fish.speed = L * 1.2;
     burst(fish.x, fish.y, 26, L * .9);
+    for (let i = 0; i < 9; i++) blub(rnd(300, 900), rnd(.08, .18), i * rnd(.025, .06));
     return;
   }
+  blub(rnd(800, 1100), .1); blub(rnd(900, 1300), .07, .07);
   for (let i = 0; i < 3; i++) food.push({ x: x + rnd(-16, 16), y: Math.max(34, y + rnd(-8, 8)), age: 0, floor: 0, chase: 0, w: Math.random() });
   food = food.slice(-18);
 });
