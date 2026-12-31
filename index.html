@@ -36,7 +36,10 @@ canvas{display:block;width:100%;height:100%;touch-action:none;cursor:pointer}
 "use strict";
 const cv = document.getElementById("c"), ctx = cv.getContext("2d");
 const layer = document.createElement("canvas"), lx = layer.getContext("2d");
-const mips = [0, 1, 2, 3].map(() => document.createElement("canvas")); // Glow-Stufen 1/2 … 1/16
+const mips = [0, 1, 2, 3, 4].map(() => document.createElement("canvas")); // Glow-Stufen, je exakt halbiert
+const soft = document.createElement("canvas"), sx = soft.getContext("2d");        // weiche Flossen
+const softA = document.createElement("canvas"), softB = document.createElement("canvas");
+const bed = document.createElement("canvas"), bx = bed.getContext("2d");          // Kies (statisch)
 let W, H, DPR, L, CW, CH;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -138,7 +141,7 @@ const SCHEMES = {
 };
 const BGS = { tiefsee: ["#062033", "#01040a"], schwarz: ["#000000", "#000000"], petrol: ["#04302c", "#010807"], violett: ["#1c0b35", "#05020c"] };
 const DEFAULTS = { mood: "ruhig", scheme: "neon", custom: ["#ff8a00", "#ffffff", "#2a6bff"], count: 2, pattern: "verlauf",
-  seed: 7, bg: "tiefsee", bgColor: "#10243a", wasser: true, glow: "weich", glitzer: false, blasen: true, fps: 30 };
+  seed: 7, bg: "tiefsee", bgColor: "#10243a", weich: true, kies: true, pflanzen: true, glow: "weich", glitzer: false, blasen: true, fps: 30 };
 let cfg = { ...DEFAULTS };
 try { cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("cybergotchi-cfg")) }; } catch {}
 if (!MOODS[cfg.mood]) cfg.mood = "ruhig";
@@ -167,10 +170,13 @@ function resize() {
   const touch = matchMedia("(pointer:coarse)").matches;
   const short = touch ? Math.min(screen.width, screen.height) : Math.min(W, H);
   L = Math.min(short * (touch ? .56 : .6), H * .62, W * .62, 520);
-  CH = Math.max(8.5, L / 30); CW = CH * .6;
-  for (const c of [cv, layer]) { c.width = W * DPR; c.height = H * DPR; }
-  mips.forEach((m, i) => { m.width = Math.ceil(W / 2 ** (i + 1)); m.height = Math.ceil(H / 2 ** (i + 1)); });
-  atlas.clear(); layoutView();
+  CH = Math.round(Math.max(8.5, L / 30) * DPR) / DPR;      // ganze Gerätepixel: nichts wackelt
+  CW = Math.round(CH * .6 * DPR) / DPR;
+  for (const c of [cv, layer, soft, bed]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+  let pw = layer.width, ph = layer.height;
+  for (const m of mips) { m.width = pw = Math.ceil(pw / 2); m.height = ph = Math.ceil(ph / 2); }
+  softA.width = mips[0].width; softA.height = mips[0].height; softB.width = mips[1].width; softB.height = mips[1].height;
+  atlas.clear(); layoutView(); if (PAL) buildBed();
   if (oldW) { fish.x *= W / oldW; fish.y *= H / oldH; fish.tx *= W / oldW; fish.ty *= H / oldH; }
 }
 
@@ -202,7 +208,72 @@ function setState(s) {
     if (dash) fish.t = 2;
   }
   if (s === "rest") { fish.t = rnd(...m.rest); newPose(); }
+  if (s === "forage") {          // abtauchen und am Boden stöbern
+    fish.t = rnd(6, 10); fish.pace = m.speed[1];
+    const dir = fish.yawGoal === 0 ? 1 : -1;
+    fish.tx = clamp(fish.x + dir * rnd(0, L * .5), L * .5, VW - L * .5);
+  }
+  if (s === "surface") {         // fast senkrecht nach oben
+    fish.t = rnd(4, 6); fish.pace = m.speed[1];
+    fish.tx = clamp(fish.x + rnd(-L * .2, L * .2), L * .5, VW - L * .5); fish.ty = L * .5 + 30;
+  }
   if (s === "look") { fish.t = rnd(2, 4); fish.depthGoal = 1.15; }
+}
+
+/* ---------- Einrichtung ---------- */
+const GRAVEL = [34, 46, 40, 28, 24, 30, 26, 22, 27, 38, 50, 44]; // Höhe je Abschnitt, von links nach rechts
+const PLANTS = [ // x = Anteil der Breite, h = Anteil der Höhe
+  { x: .07, h: .46, type: "tang" }, { x: .14, h: .24, type: "gras" }, { x: .27, h: .14, type: "blatt" },
+  { x: .74, h: .18, type: "gras" }, { x: .86, h: .36, type: "blatt" }, { x: .94, h: .52, type: "tang" },
+  { x: .02, h: .17, type: "gras", front: true }, { x: .98, h: .13, type: "blatt", front: true },
+];
+function gravelH(x) {
+  if (!cfg.kies) return 0;
+  const t = clamp(x / W, 0, 1) * (GRAVEL.length - 1), i = Math.min(Math.floor(t), GRAVEL.length - 2);
+  return lerp(GRAVEL[i], GRAVEL[i + 1], t - i);
+}
+const floorY = x => H - gravelH(x) - 8;
+function buildBed() {
+  bx.clearRect(0, 0, bed.width, bed.height);
+  if (!cfg.kies) return;
+  const neon = cfg.scheme === "neon";
+  const cols = (neon ? ["#3a6f8f", "#5b4f8c", "#2f7f7a", "#7a4a86"] : [TINT.ui, TINT.food]).flatMap(c => [shade(c, neon ? .7 : .28), shade(c, neon ? 1 : .45)]);
+  const hash = (a, b) => { const v = Math.sin(a * 91.7 + b * 47.3) * 43758.5453; return v - Math.floor(v); };
+  for (let j = 0, y = H - 4; y > H - 70; j++, y -= 7)
+    for (let i = 0, x = 3; x < W + 6; i++, x += 8) {
+      const top = H - gravelH(x);
+      if (y < top + hash(i, 9) * 6 - 3) continue;
+      put(bx, "o0@°•oO"[Math.floor(hash(i, j) * 7)], cols[Math.floor(hash(j, i) * cols.length)], x + (j % 2) * 4 + hash(i, j + 3) * 3, y + hash(j, i + 5) * 3);
+    }
+}
+function plantColors(type) {
+  if (cfg.scheme === "neon") return { tang: ["#14806a", "#22b58c"], gras: ["#2a7fa0", "#35b9c9"], blatt: ["#6b3f9e", "#a056c9"] }[type];
+  const base = type === "blatt" ? TINT.food : TINT.ui;
+  return [shade(base, .35), shade(base, .6)];
+}
+function drawPlants(time, front) {
+  if (!cfg.pflanzen) return;
+  PLANTS.forEach((p, k) => {
+    if (!!p.front !== front) return;
+    const x0 = p.x * W, y0 = floorY(x0) + 8, step = CH * .9, n = Math.floor(p.h * Math.min(H, W * 1.4) / step);
+    const col = plantColors(p.type);
+    for (let i = 0; i < n; i++) {
+      const f = i / n, sway = Math.sin(time * .8 + i * .28 + k * 1.7) * CW * 2.6 * f, y = y0 - i * step;
+      const lean = Math.cos(time * .8 + i * .28 + k * 1.7);
+      if (p.type === "tang") {
+        put(lx, i % 4 < 2 ? "(" : ")", col[i % 2], x0 + sway, y);
+        if (i % 4 === 1 && i < n - 1) put(lx, "}", col[1], x0 + sway + CW, y);
+        if (i % 4 === 3 && i < n - 1) put(lx, "{", col[1], x0 + sway - CW, y);
+      } else if (p.type === "gras") {
+        for (let b = -1; b <= 1; b++) if (f < 1 - Math.abs(b) * .25)
+          put(lx, lean > .4 ? "/" : lean < -.4 ? "\\" : "|", col[(b + i) & 1], x0 + b * CW * (1.2 + f * 1.5) + sway, y);
+      } else {
+        put(lx, "|", col[0], x0 + sway, y);
+        if (i % 3 === 1) { put(lx, "<", col[1], x0 + sway - CW, y); put(lx, ">", col[1], x0 + sway + CW, y); }
+        if (i === n - 1) put(lx, "Y", col[1], x0 + sway, y - step);
+      }
+    }
+  });
 }
 
 /* ---------- Verhalten ---------- */
@@ -215,7 +286,7 @@ function update(dt) {
   // Futter sinkt
   for (const f of food) {
     f.age += dt;
-    if (f.y < H - 16) {
+    if (f.y < floorY(f.x)) {
       f.y += (16 + f.w * 10) * dt;
       f.x = clamp(f.x + Math.sin(f.age * 1.7 + f.w * 9) * 9 * dt, 12, W - 12);
     } else f.floor += dt;
@@ -245,7 +316,20 @@ function update(dt) {
     want = L * fish.pace * (1 + .25 * Math.sin(performance.now() / 1700));
     goalY += Math.sin(performance.now() / 1100) * L * .22;   // leichte Bögen statt Schienen
     if (Math.hypot(goalX - fish.x, goalY - fish.y) < L * .25 || fish.t <= 0)
-      setState(Math.random() > MOODS[cfg.mood].pRest ? "cruise" : Math.random() < .75 ? "rest" : "look");
+      { const r = Math.random(), p = MOODS[cfg.mood].pRest;
+        setState(r < .17 ? "forage" : r < .26 ? "surface" : Math.random() > p ? "cruise" : Math.random() < .75 ? "rest" : "look"); }
+  } else if (fish.state === "forage") {
+    goalY = floorY(fish.tx) - L * .46;
+    const there = Math.hypot(fish.tx - fish.x, goalY - fish.y) < L * .14;
+    want = there ? 0 : L * fish.pace;
+    if (there) {
+      if (Math.random() < dt * 1.6) { fish.gulp = .3; const n = nose(); burst(n.x, Math.min(n.y, floorY(n.x)), 3, 25); }
+      if (Math.random() < dt * .35) fish.tx = clamp(fish.tx + rnd(-L, L) * .35, L * .5, VW - L * .5);
+    }
+    if (fish.t <= 0) setState("cruise");
+  } else if (fish.state === "surface") {
+    want = Math.hypot(goalX - fish.x, goalY - fish.y) < L * .14 ? 0 : L * fish.pace;
+    if (fish.t <= 0) setState(Math.random() < .5 ? "rest" : "cruise");
   } else { // rest, look
     goalX = fish.x; goalY = fish.y;
     if (fish.t <= 0) setState("cruise");
@@ -265,8 +349,14 @@ function update(dt) {
   fish.yaw += clamp(yawTo - fish.yaw, -turnRate * dt, turnRate * dt);
   const turning = Math.abs(fish.yaw - oldYaw) / Math.max(dt, .001);
 
-  const pitchTo = want ? clamp(Math.atan2(-dy, Math.abs(dx) + L * .25), -.5, .5) * Math.abs(Math.cos(fish.yaw)) ** 2 : fish.state === "rest" ? fish.restPitch : 0;
-  fish.pitch += (pitchTo - fish.pitch) * Math.min(1, dt * (want ? 4 : 1.2));
+  // bis fast senkrecht: kopfüber tauchen und steil auftauchen
+  let pitchTo = want ? clamp(Math.atan2(-dy, Math.abs(dx) + L * .04), -1.45, 1.4) * Math.abs(Math.cos(fish.yaw)) : fish.state === "rest" ? fish.restPitch : 0;
+  if (fish.state === "forage" && !want) pitchTo = -1.15 + Math.sin(performance.now() / 260) * .12;
+  const oldPitch = fish.pitch;
+  fish.pitch += clamp((pitchTo - fish.pitch) * Math.min(1, dt * 3.5), -2.2 * dt, 2.2 * dt);
+  const k = Math.min(1, dt * 5);   // Körper biegt sich in Kurven
+  fish.bend = (fish.bend || 0) + (clamp((fish.yaw - oldYaw) / Math.max(dt, .001) * .09, -.3, .3) - (fish.bend || 0)) * k;
+  fish.arc = (fish.arc || 0) + (clamp((fish.pitch - oldPitch) / Math.max(dt, .001) * .1, -.22, .22) - (fish.arc || 0)) * k;
 
   // Stoß-und-Gleit-Schwimmen
   const facing = Math.abs(Math.cos(fish.yaw));
@@ -280,10 +370,12 @@ function update(dt) {
   fish.y -= fish.speed * Math.sin(fish.pitch) * dt;
   fish.y += Math.sin(performance.now() / 900) * L * .012 * dt; // Schweben
   // beim Fressen darf er näher an Glas und Boden
-  const eating = fish.state === "eat";
-  const mx = eating ? L * .28 : Math.min(L * .55, VW * .34), my = eating ? L * .14 : Math.min(L * .4, VH * .25);
+  const eating = fish.state === "eat", low = eating || fish.state === "forage";
+  const tall = Math.abs(Math.sin(fish.pitch));
+  const mx = eating ? L * .28 : Math.min(L * .55, VW * .34), top = Math.min(L * lerp(eating ? .14 : .28, .48, tall), VH * .3);
+  const bottom = Math.min(VH, floorY(fish.x) + (low ? 8 : -6)) - L * lerp(eating ? .1 : .22, .44, tall);
   fish.x += (clamp(fish.x, mx, VW - mx) - fish.x) * Math.min(1, dt * 4);
-  fish.y += (clamp(fish.y, my, VH - my) - fish.y) * Math.min(1, dt * 4);
+  fish.y += (clamp(fish.y, top, Math.max(top, bottom)) - fish.y) * Math.min(1, dt * 4);
 
   const v = fish.speed / L;
   // gelegentliches Schwanzzucken, auch im Stand
@@ -350,6 +442,7 @@ function recolor() {
   };
   document.documentElement.style.setProperty("--ac", TINT.ui);
   atlas.clear(); cells.clear(); prevCells.clear();
+  if (W) buildBed();
 }
 let cells = new Map(), prevCells = new Map();
 
@@ -362,7 +455,8 @@ function drawFish(time) {
     // Körperwelle: Kopf ruhig, Schwanz schlägt
     const back = clamp((.55 - x) / 1.5, 0, 1);
     const wave = Math.sin(fish.phase + x * 3.6) * back * back * .24 * fish.amp;
-    z += wave;
+    z += wave + (fish.bend || 0) * back * back * 1.6;
+    y += (fish.arc || 0) * back * back * 1.4;
     if (p.kind === "fin") y += Math.sin(fish.phase - 1.1 + x * 4) * .025 * (p.v + .2);
     if (x < -.52) x += Math.abs(wave) * .25; // Flosse verkürzt sich beim Ausschlag
     if (p.kind === "pec") { const f = Math.sin(time * 5.5 + (p.z > 0 ? 0 : 1.9)); y += f * p.v * .08; z += Math.sign(p.z) * f * p.v * .05; }
@@ -402,16 +496,21 @@ function drawFish(time) {
     const glint = cfg.glitzer && p.kind === "body" && Math.sin(p.x * 7 - p.v * 2 - time * 1.3) > .975;
     cells.set(key, { z: zr, gx, gy, ch, col, glint, kind: p.kind, zone, light, near });
   }
+  const ox = Math.round(fish.x * DPR), oy = Math.round(fish.y * DPR), cw = Math.round(CW * DPR), chh = Math.round(CH * DPR);
   for (const c of cells.values()) {
-    const x = fish.x + c.gx * CW, y = fish.y + c.gy * CH;
+    const x = ox + c.gx * cw, y = oy + c.gy * chh;
     if (c.kind === "body" || c.kind === "pupil" || c.kind === "iris") // verdeckt, was dahinter liegt
-      lx.clearRect((x - CW / 2) * DPR, (y - CH / 2) * DPR, CW * DPR, CH * DPR);
-    put(lx, c.ch, c.glint ? "#ffffff" : c.col, x, y);
+      lx.clearRect(x - cw / 2, y - chh / 2, cw, chh);
+    const g = glyph(c.ch, c.glint ? "#ffffff" : c.col);
+    (cfg.weich && c.kind === "fin" ? sx : lx).drawImage(g, x - (g.width >> 1), y - (g.height >> 1));
   }
 }
+function halve(src, dst) { const x = dst.getContext("2d"); x.clearRect(0, 0, dst.width, dst.height); x.drawImage(src, 0, 0, src.width / 2, src.height / 2); }
 
 function draw(time) {
-  lx.clearRect(0, 0, layer.width, layer.height);
+  lx.clearRect(0, 0, layer.width, layer.height); sx.clearRect(0, 0, soft.width, soft.height);
+  drawPlants(time, false);
+  lx.drawImage(bed, 0, 0);
   // Wasseroberfläche
   for (let x = CW; x < W; x += CW * 1.5) {
     const s = Math.sin(x / 38 + time * 1.4) + Math.sin(x / 17 - time);
@@ -419,6 +518,13 @@ function draw(time) {
   }
   for (const b of bubbles) put(lx, b.r < 4 ? "°" : b.r < 7 ? "o" : ".", TINT.water, b.x, b.y);
   drawFish(time);
+  if (cfg.weich) {   // nur Schwanz- und Rückenflosse leicht weichzeichnen
+    halve(soft, softA); halve(softA, softB);
+    const blur = DPR >= 1.5 ? softB : softA, s = DPR >= 1.5 ? 4 : 2;
+    lx.drawImage(blur, 0, 0, blur.width * s, blur.height * s);
+    lx.globalAlpha = .55; lx.drawImage(soft, 0, 0); lx.globalAlpha = 1;
+  }
+  drawPlants(time, true);
   for (const f of food) put(lx, f.floor > 2.5 ? "." : f.w > .5 ? "*" : "•", TINT.food, f.x, f.y);
   for (const r of ripples) for (let i = 0; i < 8; i++) {
     const a = i / 8 * Math.PI * 2, d = 8 + r.age * 55;
@@ -430,17 +536,19 @@ function draw(time) {
   bg.addColorStop(0, top); bg.addColorStop(1, bottom);
   ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
   ctx.fillStyle = bg; ctx.fillRect(0, 0, cv.width, cv.height);
-  // Glow: schrittweise halbieren (direktes starkes Verkleinern flimmert), dann additiv hochskalieren
-  if (cfg.glow !== "aus" || cfg.wasser) {
+  ctx.globalCompositeOperation = "source-over";
+  if (cfg.glow !== "aus") {
     let src = layer;
-    for (const m of mips) { const x = m.getContext("2d"); x.clearRect(0, 0, m.width, m.height); x.drawImage(src, 0, 0, m.width, m.height); src = m; }
+    for (const m of mips) { halve(src, m); src = m; }
+    const k = DPR >= 1.5 ? 1 : 0, s = cfg.glow === "stark";
+    ctx.globalCompositeOperation = "lighter";
+    for (const [i, alpha] of [[2 + k, s ? .6 : .35], [Math.min(4, 3 + k), s ? .85 : .55]]) {
+      const m = mips[i], f = 2 ** (i + 1);
+      ctx.globalAlpha = alpha; ctx.drawImage(m, 0, 0, m.width * f, m.height * f);
+    }
+    ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
   }
-  const blit = (img, alpha) => { ctx.globalAlpha = alpha; ctx.drawImage(img, 0, 0, cv.width, cv.height); };
-  ctx.globalCompositeOperation = "lighter";
-  if (cfg.glow !== "aus") { const s = cfg.glow === "stark"; blit(mips[2], s ? .6 : .35); blit(mips[3], s ? .85 : .55); }
-  if (cfg.wasser) { blit(mips[0], .7); ctx.globalCompositeOperation = "source-over"; blit(layer, .65); }
-  else { ctx.globalCompositeOperation = "source-over"; blit(layer, 1); }
-  ctx.globalAlpha = 1;
+  ctx.drawImage(layer, 0, 0);
 }
 
 /* ---------- Eingabe & Loop ---------- */
@@ -458,7 +566,7 @@ function renderMenu() {
     group("farbschema", "scheme", [...Object.keys(SCHEMES), "eigene"].map(k => [k])) + custom +
     group("muster", "pattern", [["verlauf"], ["flecken"], ["einfarbig"]], cfg.pattern === "flecken" ? `<button type="button" data-act="dice">↻ neu würfeln</button>` : "") +
     group("becken", "bg", [...Object.keys(BGS), "eigene"].map(k => [k]), cfg.bg === "eigene" ? `<input type="color" data-bg value="${cfg.bgColor}" aria-label="Beckenfarbe">` : "") +
-    group("wasser-unschärfe", "wasser", onoff) + group("glow", "glow", [["aus"], ["weich"], ["stark"]]) +
+    group("kies", "kies", onoff) + group("pflanzen", "pflanzen", onoff) + group("weiche flossen", "weich", onoff) + group("glow", "glow", [["aus"], ["weich"], ["stark"]]) +
     group("glitzern", "glitzer", onoff) + group("luftblasen", "blasen", onoff) +
     group("bildrate", "fps", [[20, "20 · akku"], [30, "30"], [60, "60 · flüssig"]]) +
     `<div class="row" style="margin-top:16px"><button type="button" data-act="reset">alles zurücksetzen</button></div>`;
