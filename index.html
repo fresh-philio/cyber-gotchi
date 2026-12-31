@@ -12,16 +12,18 @@
 :root{color-scheme:dark}
 html,body{margin:0;height:100%;background:#02070d;overflow:hidden}
 canvas{display:block;width:100%;height:100%;touch-action:none;cursor:pointer}
+#mood{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));
+  font:13px CG,monospace;color:#6fdcff;background:#02070dcc;border:1px solid #1f7fa8;padding:10px 12px;cursor:pointer}
 </style>
 </head>
 <body>
 <canvas id="c" aria-label="Aquarium mit einem ASCII-Fisch. Tippen streut Futter."></canvas>
+<button id="mood" type="button"></button>
 <script>
 "use strict";
 const cv = document.getElementById("c"), ctx = cv.getContext("2d");
 const layer = document.createElement("canvas"), lx = layer.getContext("2d");
-const glowA = document.createElement("canvas"), ga = glowA.getContext("2d");
-const glowB = document.createElement("canvas"), gb = glowB.getContext("2d");
+const mips = [0, 1, 2, 3].map(() => document.createElement("canvas")); // Glow-Stufen 1/2 … 1/16
 let W, H, DPR, L, CW, CH;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -112,6 +114,13 @@ function build() {
 }
 
 /* ---------- Zustand ---------- */
+const MOODS = {
+  ruhig: { speed: [.07, .16], rest: [6, 16], cruise: [6, 12], pRest: .65, dash: 0, wave: .75, turn: 2 },
+  normal:{ speed: [.1, .26],  rest: [3, 8],  cruise: [5, 11], pRest: .4,  dash: .08, wave: .9, turn: 2.4 },
+  wild:  { speed: [.2, .55],  rest: [1, 3],  cruise: [3, 7],  pRest: .15, dash: .3, wave: 1.1, turn: 3.2 },
+};
+let mood = "ruhig";
+try { const m = localStorage.getItem("cybergotchi-mood"); if (MOODS[m]) mood = m; } catch {}
 const fish = { x: 0, y: 0, vx: 0, vy: 0, speed: 0, yaw: 0, yawGoal: 0, pitch: 0, phase: 0, amp: .5,
   state: "cruise", t: 0, tx: 0, ty: 0, gulp: 0, depth: 1, depthGoal: 1 };
 let food = [], bubbles = [], ripples = [];
@@ -126,26 +135,34 @@ function resize() {
   const oldW = W, oldH = H;
   DPR = Math.min(devicePixelRatio || 1, 2);
   W = cv.clientWidth; H = cv.clientHeight;
-  L = Math.min(W * .68, H * .62, 520);           // Fischlänge in px
-  CH = Math.max(7, L / 34); CW = CH * .6;
+  L = Math.min(W * .72, H * .62, 520);           // Fischlänge in px
+  CH = Math.max(9.5, L / 32); CW = CH * .6;   // gröbere Zeichen am Handy = ruhiger
   for (const c of [cv, layer]) { c.width = W * DPR; c.height = H * DPR; }
-  glowA.width = Math.ceil(W / 5); glowA.height = Math.ceil(H / 5);
-  glowB.width = Math.ceil(W / 14); glowB.height = Math.ceil(H / 14);
+  mips.forEach((m, i) => { m.width = Math.ceil(W / 2 ** (i + 1)); m.height = Math.ceil(H / 2 ** (i + 1)); });
   atlas.clear();
   if (oldW) { fish.x *= W / oldW; fish.y *= H / oldH; fish.tx *= W / oldW; fish.ty *= H / oldH; }
 }
 
 function newTarget() {
   const mx = Math.min(L * .55, W * .34), my = Math.min(L * .38, H * .25);
-  let x, n = 0;
-  do x = rnd(mx, W - mx); while (Math.abs(x - fish.x) < W * .2 && ++n < 8);
-  fish.tx = x; fish.ty = clamp(fish.y + rnd(-H * .25, H * .25), my + 30, H - my);
-  fish.depthGoal = rnd(.82, 1.08);
+  // meist in Blickrichtung weiterschwimmen, seltener umdrehen
+  let dir = fish.yawGoal === 0 ? 1 : -1;
+  const room = dir > 0 ? W - mx - fish.x : fish.x - mx;
+  if (room < L * .25 || Math.random() < .2) dir = -dir;
+  const free = Math.max(0, dir > 0 ? W - mx - fish.x : fish.x - mx);
+  fish.tx = fish.x + dir * rnd(Math.min(free, L * .3), free); fish.ty = clamp(fish.y + rnd(-H * .25, H * .25), my + 30, H - my);
+  fish.depthGoal = rnd(.9, 1.04);
 }
 function setState(s) {
   fish.state = s;
-  if (s === "cruise") { fish.t = rnd(5, 12); newTarget(); }
-  if (s === "rest") fish.t = rnd(2.5, 6);
+  const m = MOODS[mood];
+  if (s === "cruise") {
+    fish.t = rnd(...m.cruise); newTarget();
+    const dash = Math.random() < m.dash;          // ab und zu ein kurzer Spurt
+    fish.pace = dash ? m.speed[1] * 2 : rnd(...m.speed);
+    if (dash) fish.t = 2;
+  }
+  if (s === "rest") fish.t = rnd(...m.rest);
   if (s === "look") { fish.t = rnd(2, 4); fish.depthGoal = 1.15; }
 }
 
@@ -159,10 +176,12 @@ function update(dt) {
   // Futter sinkt
   for (const f of food) {
     f.age += dt;
-    f.y += (f.y < H - 14 ? 16 + f.w * 10 : 0) * dt;
-    f.x += Math.sin(f.age * 1.7 + f.w * 9) * 9 * dt;
+    if (f.y < H - 16) {
+      f.y += (16 + f.w * 10) * dt;
+      f.x = clamp(f.x + Math.sin(f.age * 1.7 + f.w * 9) * 9 * dt, 12, W - 12);
+    } else f.floor += dt;
   }
-  food = food.filter(f => f.age < 45);
+  food = food.filter(f => f.floor < 4 && f.chase < 10);   // am Boden oder unerreichbar: weg
 
   const wants = food.length && satiety < .98 && fish.state !== "flee";
   if (wants) fish.state = "eat";
@@ -172,11 +191,11 @@ function update(dt) {
   if (fish.state === "eat") {
     let best, bd = 1e9;
     for (const f of food) { const d = Math.hypot(f.x - fish.x, f.y - fish.y); if (d < bd) bd = d, best = f; }
-    goalX = best.x; goalY = best.y;
+    goalX = best.x; goalY = best.y; best.chase += dt;
     want = L * (satiety < .35 ? .75 : .48);
     const n = nose(), d = Math.hypot(best.x - n.x, best.y - n.y);
     if (d < L * .22) want *= .45;
-    if (d < L * .11) {
+    if (d < L * .15 || Math.hypot(best.x - fish.x, best.y - fish.y) < L * .25) {
       food.splice(food.indexOf(best), 1); fish.gulp = .35; satiety = Math.min(1, satiety + .06); save();
       bubbles.push({ x: n.x, y: n.y, v: 40, r: 0 });
     }
@@ -184,9 +203,10 @@ function update(dt) {
     want = L * 1.5;
     if (fish.t <= 0) setState("rest");
   } else if (fish.state === "cruise") {
-    want = L * .2;
+    want = L * fish.pace * (1 + .25 * Math.sin(performance.now() / 1700));
+    goalY += Math.sin(performance.now() / 1100) * L * .22;   // leichte Bögen statt Schienen
     if (Math.hypot(goalX - fish.x, goalY - fish.y) < L * .25 || fish.t <= 0)
-      setState(Math.random() < .55 ? "cruise" : Math.random() < .75 ? "rest" : "look");
+      setState(Math.random() > MOODS[mood].pRest ? "cruise" : Math.random() < .75 ? "rest" : "look");
   } else { // rest, look
     goalX = fish.x; goalY = fish.y;
     if (fish.t <= 0) setState("cruise");
@@ -197,12 +217,12 @@ function update(dt) {
   if (want && Math.abs(dx) > L * (fish.state === "eat" ? .12 : .2)) fish.yawGoal = dx > 0 ? 0 : Math.PI;
   let yawTo = fish.yawGoal;
   if (fish.state === "look") yawTo = fish.yawGoal === 0 ? 1.15 : Math.PI - 1.15;
-  const turnRate = fish.state === "flee" ? 7 : fish.state === "eat" ? 3.6 : 2.5;
+  const turnRate = fish.state === "flee" ? 7 : fish.state === "eat" ? 3.2 : MOODS[mood].turn;
   const oldYaw = fish.yaw;
   fish.yaw += clamp(yawTo - fish.yaw, -turnRate * dt, turnRate * dt);
   const turning = Math.abs(fish.yaw - oldYaw) / Math.max(dt, .001);
 
-  const pitchTo = want ? clamp(Math.atan2(-dy, Math.abs(dx) + L * .25), -.5, .5) * Math.abs(Math.cos(fish.yaw)) ** 2 : Math.sin(performance.now() / 1400) * .04;
+  const pitchTo = want ? clamp(Math.atan2(-dy, Math.abs(dx) + L * .25), -.5, .5) * Math.abs(Math.cos(fish.yaw)) ** 2 : 0;
   fish.pitch += (pitchTo - fish.pitch) * Math.min(1, dt * 4);
 
   // Stoß-und-Gleit-Schwimmen
@@ -216,14 +236,16 @@ function update(dt) {
   fish.x += dir * fish.speed * Math.cos(fish.pitch) * (.25 + .75 * facing) * dt;
   fish.y -= fish.speed * Math.sin(fish.pitch) * dt;
   fish.y += Math.sin(performance.now() / 900) * L * .012 * dt; // Schweben
-  const mx = Math.min(L * .42, W * .3), my = Math.min(L * .3, H * .2);
-  fish.x = clamp(fish.x, mx, W - mx);
-  fish.y = clamp(fish.y, my, H - my * .6);
+  // beim Fressen darf er näher an Glas und Boden
+  const eating = fish.state === "eat";
+  const mx = eating ? L * .28 : Math.min(L * .42, W * .3), my = eating ? L * .14 : Math.min(L * .3, H * .2);
+  fish.x += (clamp(fish.x, mx, W - mx) - fish.x) * Math.min(1, dt * 4);
+  fish.y += (clamp(fish.y, my, H - my) - fish.y) * Math.min(1, dt * 4);
 
   const v = fish.speed / L;
-  const freq = 3 + v * 11 + turning * 1.2 + (fish.burst ? 3 : 0);
+  const freq = (1.8 + v * 9 + turning + (fish.burst ? 2 : 0)) * MOODS[mood].wave;
   fish.phase += freq * dt;
-  fish.amp += ((fish.burst ? 1 : .35 + v * .5) - fish.amp) * Math.min(1, dt * 4);
+  fish.amp += ((fish.burst ? .8 : .25 + v * .5) * MOODS[mood].wave - fish.amp) * Math.min(1, dt * 4);
   fish.depth += (fish.depthGoal - fish.depth) * Math.min(1, dt * .6);
   fish.gulp = Math.max(0, fish.gulp - dt);
 
@@ -241,10 +263,10 @@ function shade(hex, f) {
   return `rgb(${[16, 8, 0].map(s => Math.min(255, Math.round(((n >> s) & 255) * f))).join(",")})`;
 }
 const SHADES = COLORS.map(c => [.42, .65, .88, 1.12].map(f => shade(c, f)));
-const cells = new Map();
+let cells = new Map(), prevCells = new Map();
 
 function drawFish(time) {
-  cells.clear();
+  [cells, prevCells] = [prevCells, cells]; cells.clear();
   const S = L * .5 * fish.depth, cy = Math.cos(fish.yaw), sy = Math.sin(fish.yaw),
         cp = Math.cos(fish.pitch), sp = Math.sin(fish.pitch), flap = Math.sin(time * 5.5);
   for (const p of pts) {
@@ -260,7 +282,7 @@ function drawFish(time) {
     // Nicken (um z), dann Drehen (um y)
     const x1 = x * cp - y * sp, y1 = x * sp + y * cp;
     const xr = x1 * cy - z * sy, zr = x1 * sy + z * cy;  // zr > 0 = zum Betrachter
-    const persp = 1 + zr * .18;
+    const persp = 1 + (zr - wave * cy) * .18; // ohne Welle, sonst zittert die Seitenansicht
     const gx = Math.round(xr * S * persp / CW), gy = Math.round(-y1 * S * persp / CH);
     const key = (gx + 500) * 1000 + gy + 500;
     const old = cells.get(key);
@@ -282,11 +304,14 @@ function drawFish(time) {
     else if (p.kind === "pec") col = "#ffc857";
     else {
       let i = clamp(Math.floor((p.v + 1) / 2 * 6), 0, 5);
-      // Schimmer läuft über die Schuppen
-      const glint = Math.sin(p.x * 7 - p.v * 2 - time * 1.3) > .965;
-      col = glint ? "#eaffff" : SHADES[i][light];
+      col = SHADES[i][light];
     }
-    cells.set(key, { z: zr, gx, gy, ch, col, kind: p.kind });
+    // Hysterese: gleiche Körperzone in derselben Zelle behält ihr Zeichen
+    const zone = p.kind + (p.kind === "fin" ? p.y > 0 : p.kind === "body" ? (p.v > .72) + "" + (p.v < -.62) + (p.x > .48) + (p.x < -.33) : "");
+    const was = prevCells.get(key);
+    if (was && was.zone === zone) { ch = was.ch; if (was.light === light || was.near === 0) col = was.col; }
+    const near = was && was.zone === zone && was.light !== light ? (was.near ?? 6) - 1 : 6;
+    cells.set(key, { z: zr, gx, gy, ch, col, kind: p.kind, zone, light, near });
   }
   for (const c of cells.values()) {
     const x = fish.x + c.gx * CW, y = fish.y + c.gy * CH;
@@ -305,7 +330,7 @@ function draw(time) {
   }
   for (const b of bubbles) put(lx, b.r < 4 ? "°" : b.r < 7 ? "o" : ".", "#2a86b5", b.x, b.y);
   drawFish(time);
-  for (const f of food) put(lx, f.w > .5 ? "*" : "•", "#ffb020", f.x, f.y);
+  for (const f of food) put(lx, f.floor > 2.5 ? "." : f.w > .5 ? "*" : "•", "#ffb020", f.x, f.y);
   for (const r of ripples) for (let i = 0; i < 8; i++) {
     const a = i / 8 * Math.PI * 2, d = 8 + r.age * 55;
     if (r.age < .5 || i % 2) put(lx, "·", "#8fe9ff", r.x + Math.cos(a) * d, r.y + Math.sin(a) * d);
@@ -315,17 +340,25 @@ function draw(time) {
   bg.addColorStop(0, "#062033"); bg.addColorStop(1, "#01040a");
   ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
   ctx.fillStyle = bg; ctx.fillRect(0, 0, cv.width, cv.height);
-  // Glow: verkleinern und additiv hochskalieren (billig, läuft auch auf iOS)
-  ga.clearRect(0, 0, glowA.width, glowA.height); ga.drawImage(layer, 0, 0, glowA.width, glowA.height);
-  gb.clearRect(0, 0, glowB.width, glowB.height); gb.drawImage(glowA, 0, 0, glowB.width, glowB.height);
+  // Glow: schrittweise halbieren (direktes starkes Verkleinern flimmert), dann additiv hochskalieren
+  let src = layer;
+  for (const m of mips) { const x = m.getContext("2d"); x.clearRect(0, 0, m.width, m.height); x.drawImage(src, 0, 0, m.width, m.height); src = m; }
   ctx.globalCompositeOperation = "lighter";
-  ctx.globalAlpha = .55; ctx.drawImage(glowA, 0, 0, cv.width, cv.height);
-  ctx.globalAlpha = .8; ctx.drawImage(glowB, 0, 0, cv.width, cv.height);
+  ctx.globalAlpha = .35; ctx.drawImage(mips[2], 0, 0, cv.width, cv.height);
+  ctx.globalAlpha = .55; ctx.drawImage(mips[3], 0, 0, cv.width, cv.height);
   ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
   ctx.drawImage(layer, 0, 0);
 }
 
 /* ---------- Eingabe & Loop ---------- */
+const btn = document.getElementById("mood");
+const label = () => btn.textContent = `[ temperament: ${mood} ]`;
+btn.addEventListener("click", () => {
+  const k = Object.keys(MOODS); mood = k[(k.indexOf(mood) + 1) % k.length];
+  try { localStorage.setItem("cybergotchi-mood", mood); } catch {}
+  label(); setState("cruise");
+});
+label();
 cv.addEventListener("pointerdown", e => {
   const x = e.offsetX, y = e.offsetY;
   ripples.push({ x, y, age: 0 });
@@ -338,7 +371,7 @@ cv.addEventListener("pointerdown", e => {
     fish.speed = L * 1.2;
     return;
   }
-  for (let i = 0; i < 3; i++) food.push({ x: x + rnd(-16, 16), y: Math.max(34, y + rnd(-8, 8)), age: 0, w: Math.random() });
+  for (let i = 0; i < 3; i++) food.push({ x: x + rnd(-16, 16), y: Math.max(34, y + rnd(-8, 8)), age: 0, floor: 0, chase: 0, w: Math.random() });
   food = food.slice(-18);
 });
 let last = 0, acc = 0;
